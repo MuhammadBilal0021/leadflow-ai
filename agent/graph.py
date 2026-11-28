@@ -6,8 +6,8 @@ from agent.state import AgentState
 from agent.runtime import check_run, emit, current_run
 from tools.search import search_companies, extract_company_info, merge_duplicate_leads, drop_non_target_organisations
 from tools.scraper import enrich_all_leads
-from tools.evidence import add_evidence_to_leads
-from tools.scorer import score_all_leads
+from tools.evidence import add_evidence_to_leads, needed_facts, read_blocked_websites, read_profile_pages
+from tools.scorer import criterion_inputs, score_all_leads
 from tools.email_writer import write_all_emails
 
 
@@ -43,11 +43,28 @@ def search_node(state):
 
 @stage("enrich")
 def enrich_node(state):
-    # Fact search first: its results often contain the website of companies found only as profiles,
-    # which enrichment can then find and read.
-    leads = enrich_all_leads(add_evidence_to_leads(state.get("leads", []), state["target_industry"]))
+    """Cheapest-first facts: profile pages (~0.2 credits each), own website reader (free), Tavily reader for
+    websites that block us (~0.2), then a 1-credit search only for companies still missing a needed fact."""
+    industry = state["target_industry"]
+    requirements = criterion_inputs(industry, state["icp_description"], state.get("qualification_criteria", []))
+    needed = needed_facts(requirements)
+    leads = read_profile_pages(state.get("leads", []))
+    leads = enrich_all_leads(leads)          # profile pages often list the website, which this then reads
+    leads = read_blocked_websites(leads)
+    leads = add_evidence_to_leads(leads, industry, needed, requirements)
+    leads = _enrich_still_profile_only(leads)  # fact-search text can reveal more websites
     # Company pages and fact searches often reveal a trade body or investor that the search snippet hid.
-    return {"leads": drop_non_target_organisations(leads, state["target_industry"])}
+    return {"leads": drop_non_target_organisations(leads, industry)}
+
+
+def _enrich_still_profile_only(leads):
+    retry = [i for i, lead in enumerate(leads) if lead.get("enrichment_status") == "profile_only"]
+    if not retry:
+        return leads
+    leads = list(leads)
+    for i, lead in zip(retry, enrich_all_leads([leads[i] for i in retry])):
+        leads[i] = lead
+    return leads
 
 
 @stage("score")

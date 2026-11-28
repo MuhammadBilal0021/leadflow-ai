@@ -21,7 +21,7 @@ class RunContext:
     deadline: float = field(default_factory=lambda: time.monotonic() + 240)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     metrics: dict = field(default_factory=lambda: {
-        "llm_requests": 0, "search_requests": 0, "search_credits": 0,
+        "llm_requests": 0, "search_requests": 0, "search_credits": 0, "page_reads": 0,
         "input_tokens": 0, "output_tokens": 0, "stage_seconds": {},
     })
 

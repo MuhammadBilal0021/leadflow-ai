@@ -58,7 +58,7 @@ def employee_range(text):
 
 def employee_count(text):
     """(low, high) headcount stated in evidence: '217 employees', '51-200 employees', '## Headcount - Now: 31'."""
-    text = " ".join(str(text or "").split())
+    text = " ".join(evidence_text(text).split())
     m = re.search(rf"({_NUM})\s*(?:-|–|to)\s*({_NUM})\s*\+?\s*(?:total\s+)?{EMPLOYEE_WORDS}", text, re.IGNORECASE) \
         or re.search(rf"{SIZE_CONTEXT}\b[^.\d]{{0,25}}?({_NUM})\s*(?:-|–|to)\s*({_NUM})", text, re.IGNORECASE)
     if m:
@@ -73,6 +73,23 @@ def employee_count(text):
         n = _number(m.group(1))
         return (n, INF) if m.lastindex and m.lastindex >= 2 and m.group(2) == "+" else (n, n)
     return None
+
+
+# Phrases that describe a company's customers or market, not the company itself:
+# "we serve Series B-D companies", "built for seed-stage startups", "for companies with 50-500 employees".
+AUDIENCE_NOUNS = r"(?:companies|startups|teams|customers|firms|businesses|clients|founders|brands|scale-?ups|" \
+                 r"organi[sz]ations|enterprises|smbs?)"
+STAGE_AUDIENCE_RE = re.compile(
+    r"\b(?:pre-?seed|seed|series\s+[a-h](?:\s*(?:-|–|to|/|,|or|and|&)\s*(?:series\s+)?[a-h]\b)*)"
+    rf"(?:[\s-]*stage)?(?:[\s-]*(?:funded|backed))?\s+(?:and\s+\w+\s+)?{AUDIENCE_NOUNS}\b", re.IGNORECASE)
+SIZE_AUDIENCE_RE = re.compile(
+    rf"\b{AUDIENCE_NOUNS}\s+(?:with|of|from|up to|between|having)\s+[^.]{{0,30}}?\b(?:employees|staff|people)\b",
+    re.IGNORECASE)
+
+
+def evidence_text(text):
+    """Evidence with customer/market descriptions removed, so they are not read as the company's own facts."""
+    return SIZE_AUDIENCE_RE.sub(" ", STAGE_AUDIENCE_RE.sub(" ", str(text or "")))
 
 
 def _stages_in(text):
@@ -111,8 +128,8 @@ def allowed_stages(text):
 
 
 def latest_stage(text):
-    """The most advanced funding stage stated in evidence, or None."""
-    stages = _stages_in(text)
+    """The most advanced funding stage stated in evidence about the company itself, or None."""
+    stages = _stages_in(evidence_text(text))
     return max(stages, key=STAGE_ORDER.index) if stages else None
 
 

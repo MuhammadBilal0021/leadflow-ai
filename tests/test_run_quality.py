@@ -8,6 +8,7 @@ from google.genai.errors import ClientError
 
 # Graph tests must never reach the paid per-company evidence search, even when .env has a Tavily key.
 os.environ["EVIDENCE_SEARCH"] = "false"
+os.environ["TAVILY_PAGE_READS"] = "false"
 import tools.llm as llm
 from agent.runtime import RunContext, current_run
 from tools.scorer import split_icp_clauses, criterion_inputs, score_lead
@@ -420,6 +421,90 @@ class EvidenceSearchTests(unittest.TestCase):
         client.search.side_effect = RuntimeError("provider down")
         result = evidence.add_evidence({"company_name": "Founda", "sources": []}, client, "Digital health")
         self.assertEqual(result["evidence_status"], "unavailable")
+
+    def test_only_facts_the_requirements_need_are_looked_for(self):
+        from tools import evidence
+        needed = evidence.needed_facts(criterion_inputs("Accounting software", "US-based, 10-50 employees, seed"))
+        self.assertEqual(needed, {"location", "size", "funding"})
+        self.assertEqual(evidence.needed_facts(criterion_inputs("Developer tools", "Open-source core product")), set())
+        lead = {"sources": [{"text": "Headquarters: Austin, Texas. Company size: 11-50 employees."}]}
+        self.assertEqual(evidence.missing_facts(lead, needed), {"funding"})
+        self.assertIn('"Acme" Accounting software funding round',
+                      evidence.evidence_query({"company_name": "Acme Inc."}, "Accounting software", {"funding"}))
+
+    def test_fact_search_is_skipped_for_companies_that_already_have_the_facts(self):
+        from tools import evidence
+        complete = {"company_name": "Done", "sources": [{"text": "Based in Austin. 31 employees. Raised a Seed round."}]}
+        missing = {"company_name": "Founda", "sources": [{"text": "Founda is a Dutch health company."}]}
+        client = MagicMock()
+        client.search.return_value = {"results": [], "usage": {"credits": 1}}
+        with patch.dict(os.environ, {"EVIDENCE_SEARCH": "true", "TAVILY_API_KEY": "x", "SEARCH_PROVIDER": "tavily"}), \
+             patch("tools.evidence.TavilyClient", return_value=client):
+            result = evidence.add_evidence_to_leads([complete, missing], "Digital health", {"location", "size", "funding"})
+        self.assertEqual(client.search.call_count, 1)
+        self.assertIn('"Founda"', client.search.call_args.kwargs["query"])
+        self.assertEqual([r["evidence_status"] for r in result], ["not_needed", "none_found"])
+
+    def test_profile_pages_are_read_in_one_batch_and_attached(self):
+        from tools import evidence
+        client = MagicMock()
+        client.extract.return_value = {"usage": {"credits": 1}, "failed_results": [{"url": "https://www.linkedin.com/company/b"}],
+                                       "results": [{"url": "https://www.ycombinator.com/companies/a/",
+                                                    "raw_content": "A  Founded:2024 Team Size:4 Location:Stockholm, Sweden"}]}
+        leads = [{"company_name": "A", "profile_url": "https://www.ycombinator.com/companies/a", "sources": []},
+                 {"company_name": "B", "profile_url": "https://www.linkedin.com/company/b", "sources": []},
+                 {"company_name": "C", "profile_url": "", "sources": []}]
+        context = RunContext()
+        token = current_run.set(context)
+        try:
+            with patch.dict(os.environ, {"TAVILY_PAGE_READS": "true", "TAVILY_API_KEY": "x", "SEARCH_PROVIDER": "tavily"}), \
+                 patch("tools.evidence.TavilyClient", return_value=client):
+                result = evidence.read_profile_pages(leads)
+        finally:
+            current_run.reset(token)
+        self.assertEqual(client.extract.call_count, 1)
+        self.assertEqual(len(client.extract.call_args.kwargs["urls"]), 2)
+        self.assertEqual(result[0]["sources"][0]["kind"], "profile_page")
+        self.assertIn("Team Size:4", result[0]["sources"][0]["text"])
+        self.assertEqual(result[1]["sources"], [])
+        self.assertEqual(context.metrics["page_reads"], 1)
+        self.assertEqual(context.metrics["search_credits"], 1)
+        self.assertEqual(leads[0]["sources"], [])  # inputs are not mutated
+
+    def test_only_websites_we_could_not_open_are_sent_to_the_paid_reader(self):
+        from tools import evidence
+        client = MagicMock()
+        client.extract.return_value = {"results": [{"url": "https://taxdome.com/", "raw_content": "TaxDome is headquartered in New York."}]}
+        leads = [{"company_name": "TaxDome", "website": "https://taxdome.com/", "enrichment_status": "unavailable", "sources": []},
+                 {"company_name": "Canopy", "website": "https://www.getcanopy.com/", "enrichment_status": "enriched", "sources": []}]
+        with patch.dict(os.environ, {"TAVILY_PAGE_READS": "true", "TAVILY_API_KEY": "x", "SEARCH_PROVIDER": "tavily"}), \
+             patch("tools.evidence.TavilyClient", return_value=client):
+            result = evidence.read_blocked_websites(leads)
+        self.assertEqual(client.extract.call_args.kwargs["urls"], ["https://taxdome.com/"])
+        self.assertEqual(result[0]["enrichment_status"], "enriched_by_reader")
+        self.assertEqual(result[0]["sources"][0]["kind"], "company_page")
+
+    def test_customer_descriptions_are_not_read_as_the_companys_own_facts(self):
+        from tools.rules import employee_count, latest_stage
+        self.assertIsNone(latest_stage("We serve Series B-D companies representing over $1B in revenue"))
+        self.assertIsNone(latest_stage("Built for seed-stage startups"))
+        self.assertEqual(latest_stage("Seed-funded founders love us; we raised our Series B in 2024"), "series_b")
+        self.assertIsNone(employee_count("Payroll for companies with 50-500 employees"))
+        self.assertEqual(employee_count("Company size: 51-200 employees"), (51, 200))
+
+    def test_companies_already_ruled_out_are_not_searched(self):
+        from tools import evidence
+        requirements = criterion_inputs("Accounting software", "US-based, 10-50 employees, seed")
+        too_big = {"company_name": "Canopy", "sources": [{"url": "a", "text": "Company size: 201-500 employees"}]}
+        open_case = {"company_name": "Founda", "sources": [{"url": "b", "text": "Founda makes accounting software."}]}
+        client = MagicMock()
+        client.search.return_value = {"results": []}
+        with patch.dict(os.environ, {"EVIDENCE_SEARCH": "true", "TAVILY_API_KEY": "x", "SEARCH_PROVIDER": "tavily"}), \
+             patch("tools.evidence.TavilyClient", return_value=client):
+            result = evidence.add_evidence_to_leads([too_big, open_case], "Accounting software",
+                                                    evidence.needed_facts(requirements), requirements)
+        self.assertEqual([r["evidence_status"] for r in result], ["ruled_out", "none_found"])
+        self.assertEqual(client.search.call_count, 1)
 
     def test_evidence_search_can_be_switched_off(self):
         from tools import evidence
