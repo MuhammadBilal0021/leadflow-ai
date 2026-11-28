@@ -10,6 +10,10 @@ class RunStopped(Exception):
     pass
 
 
+class TimeBudgetExceeded(Exception):
+    """Not enough run time remains to start more provider work; callers degrade gracefully."""
+
+
 @dataclass
 class RunContext:
     emit: object = lambda event: None
@@ -25,6 +29,13 @@ class RunContext:
         if self.cancelled.is_set() or time.monotonic() >= self.deadline:
             raise RunStopped("Run cancelled or time limit reached.")
 
+    def time_left(self):
+        return self.deadline - time.monotonic()
+
+    def wait(self, seconds):
+        """Sleep, but wake on cancellation and never past the run deadline."""
+        self.cancelled.wait(max(0.0, min(seconds, self.time_left())))
+
     def metrics_snapshot(self):
         with self.lock:
             snapshot = dict(self.metrics)
@@ -39,6 +50,18 @@ def check_run():
     context = current_run.get()
     if context:
         context.check()
+
+
+def time_left():
+    context = current_run.get()
+    return context.time_left() if context else float("inf")
+
+
+def require_time(seconds):
+    """Raise TimeBudgetExceeded when less than `seconds` remain before the run deadline."""
+    check_run()
+    if time_left() < seconds:
+        raise TimeBudgetExceeded(f"Less than {seconds:.0f}s of run time left")
 
 
 def emit(event):

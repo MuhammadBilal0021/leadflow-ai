@@ -55,6 +55,9 @@ class WorkflowTests(unittest.TestCase):
             {"url": "https://www.crunchbase.com/organization/", "title": "Index", "content": "Directory"},
             {"url": "https://techcrunch.com/2026/01/01/cedarhire-raises-20m", "title": "CedarHire raises $20M Series A", "content": "News"},
             {"url": "https://example.com/blog/hr-startups", "title": "10 HR Tech Startups To Watch In 2026", "content": "Listicle"},
+            {"url": "https://www.ycombinator.com/companies/industry/saas", "title": "SaaS Startups", "content": "Index"},
+            {"url": "https://example.com/report.pdf", "title": "Report", "content": "PDF"},
+            {"url": "https://example.com/list", "title": "14,140+ Funded SaaS Startups 2026", "content": "Directory"},
         ]
         client = MagicMock()
         client.search.return_value = {"results": raw}

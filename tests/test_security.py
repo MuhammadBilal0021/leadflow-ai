@@ -25,6 +25,8 @@ class URLTests(unittest.TestCase):
         self.assertNotEqual(company_key("https://builtin.com/company/hireatlas"),
                             company_key("https://builtin.com/company/peopleharbor"))
         self.assertEqual(profile_kind("https://builtin.com/company/hireatlas"), "builtin.com")
+        self.assertEqual(profile_kind("https://www.ycombinator.com/companies/stripe"), "ycombinator.com")
+        self.assertEqual(profile_kind("https://www.ycombinator.com/companies/industry/saas"), "directory")
         self.assertEqual(profile_kind("https://www.crunchbase.com/organization/"), "directory")
         self.assertEqual(company_key("https://www.acme.com/about"), company_key("https://acme.com/pricing"))
         self.assertIsNone(profile_kind("https://crunchbase.com.attacker.com/organization/a"))
@@ -187,6 +189,29 @@ class EvidenceTests(unittest.TestCase):
             parsed = complete_json("Score", {"x": 1}, Assessment)
         self.assertEqual(parsed.score, self.case["score"])
         self.assertEqual(client.models.generate_content.call_count, 3)
+        cfg = client.models.generate_content.call_args.kwargs["config"]
+        self.assertIsNone(cfg.response_schema)
+        self.assertEqual(cfg.response_json_schema.get("additionalProperties"), False)
+
+    def test_llm_fails_over_on_daily_quota_error(self):
+        import json as json_mod
+        from google.genai.errors import APIError
+        from tools.llm import complete_json
+        valid = json_mod.dumps(case_assessment(self.case, self.requirements).model_dump())
+        good_msg = MagicMock(text=valid, parsed=None, usage_metadata=None)
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.models.generate_content.side_effect = [
+            APIError(429, {"error": {"message": "PerDay quota exceeded; check your plan"}}),
+            good_msg,
+        ]
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "gemini-4-hydrogen",
+                                       "GEMINI_FALLBACK_MODEL": "gemini-3.5-flash-lite"}), \
+             patch("tools.llm.genai.Client", return_value=client):
+            parsed = complete_json("Score", {"x": 1}, Assessment)
+        self.assertEqual(parsed.score, self.case["score"])
+        models = [c.kwargs["model"] for c in client.models.generate_content.call_args_list]
+        self.assertEqual(models, ["gemini-4-hydrogen", "gemini-3.5-flash-lite"])
 
     def test_cancelled_run_stops_scoring(self):
         context = RunContext()

@@ -59,4 +59,9 @@ describe('LeadCard', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Scoring unavailable');
     expect(screen.queryByText(/requirements matched/)).toBeNull();
   });
+
+  it('explains companies that were not scored before the time limit', () => {
+    render(<LeadCard lead={lead({ scoring_status: 'time_limit', score: null, qualification_status: 'needs_review', criteria: [], email_draft: '', email_status: 'skipped' })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Not scored before the time limit');
+  });
 });

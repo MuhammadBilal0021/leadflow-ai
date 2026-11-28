@@ -4,7 +4,7 @@ import time
 from langgraph.graph import StateGraph, END
 from agent.state import AgentState
 from agent.runtime import check_run, emit, current_run
-from tools.search import search_companies, extract_company_info
+from tools.search import search_companies, extract_company_info, merge_duplicate_leads
 from tools.scraper import enrich_all_leads
 from tools.scorer import score_all_leads
 from tools.email_writer import write_all_emails
@@ -34,7 +34,8 @@ def search_node(state):
     if result["error"]:
         return {"leads": [], "errors": [result["error"]], "status": "failed",
                 "is_complete": False, "final_summary": result["error"]}
-    return {"leads": [extract_company_info(raw) for raw in result["results"]],
+    leads = merge_duplicate_leads([extract_company_info(raw) for raw in result["results"]])
+    return {"leads": leads[:state.get("num_leads", 10)],
             "search_queries": result["queries_used"], "errors": result.get("warnings", [])}
 
 
@@ -56,6 +57,10 @@ def email_node(state):
     errors = list(state.get("errors", []))
     if failures:
         errors.append(f"{failures} leads have unavailable scoring or drafts.")
+    timed_out = sum(l.get("scoring_status") == "time_limit" or l.get("email_status") == "time_limit" for l in leads)
+    if timed_out:
+        errors.append(f"The run's time limit was reached: {timed_out} companies were not fully scored or drafted. "
+                      "Run again with fewer companies to finish them.")
     qualified = sum(l["qualification_status"] == "qualified" for l in leads)
     review = sum(l["qualification_status"] == "needs_review" for l in leads)
     return {"leads": leads, "is_complete": True, "status": "partial" if errors else "complete",

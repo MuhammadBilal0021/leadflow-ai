@@ -175,7 +175,7 @@ export function LeadCard({ lead, onCopyError }: { lead: Lead; onCopyError?: () =
   const criteria = lead.criteria ?? [];
   const matched = criteria.filter((c) => verdictOf(c) === 'match').length;
   const facts = lead.facts ?? {};
-  const scoringFailed = lead.scoring_status === 'failed';
+  const scoringFailed = lead.scoring_status === 'failed' || lead.scoring_status === 'time_limit';
   const toggle = (panel: 'evidence' | 'draft') => setOpen((current) => (current === panel ? null : panel));
 
   return (

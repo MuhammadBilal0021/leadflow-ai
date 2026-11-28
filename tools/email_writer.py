@@ -1,6 +1,6 @@
 """Draft-only outreach for source-supported qualified leads."""
 from pydantic import BaseModel, ConfigDict, Field
-from agent.runtime import check_run, RunStopped, run_bounded
+from agent.runtime import check_run, RunStopped, TimeBudgetExceeded, run_bounded
 from tools.llm import complete_json
 
 
@@ -27,6 +27,8 @@ def write_email(company, icp_description, sender_context):
                     email_status="draft_needs_review")
     except RunStopped:
         raise
+    except TimeBudgetExceeded:
+        return dict(company, email_draft="", email_status="time_limit")
     except Exception:
         check_run()
         return dict(company, email_draft="", email_status="failed")
