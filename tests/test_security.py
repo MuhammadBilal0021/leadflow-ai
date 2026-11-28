@@ -69,17 +69,29 @@ class URLTests(unittest.TestCase):
             fetch_html("https://example.com")
         pool.urlopen.assert_called_once()
 
-    def test_large_or_compressed_response_rejected(self):
-        for headers, chunks in [
-            ({"Content-Type": "text/html", "Content-Length": str(MAX_BYTES + 1)}, None),
-            ({"Content-Type": "text/html", "Content-Encoding": "gzip"}, None),
-            ({"Content-Type": "text/html"}, [b"x" * (MAX_BYTES + 1)]),
-        ]:
+    def test_compressed_response_rejected(self):
+        pool = MagicMock()
+        pool.urlopen.return_value = self.response(headers={"Content-Type": "text/html", "Content-Encoding": "gzip"})
+        with patch("tools.scraper.public_addresses", return_value=["93.184.216.34"]), \
+             patch("tools.scraper.urllib3.HTTPSConnectionPool", return_value=pool), self.assertRaises(ValueError):
+            fetch_html("https://example.com")
+
+    def test_large_response_is_truncated_at_the_byte_cap(self):
+        for headers in [{"Content-Type": "text/html", "Content-Length": str(MAX_BYTES * 4)}, {"Content-Type": "text/html"}]:
+            requested = []
+            response = self.response(headers=headers)
+            def read1(amount, decode_content=False):
+                requested.append(amount)
+                return b"x" * amount  # an endless page
+            response.read1.side_effect = read1
             pool = MagicMock()
-            pool.urlopen.return_value = self.response(headers=headers, chunks=chunks)
+            pool.urlopen.return_value = response
             with patch("tools.scraper.public_addresses", return_value=["93.184.216.34"]), \
-                 patch("tools.scraper.urllib3.HTTPSConnectionPool", return_value=pool), self.assertRaises(ValueError):
-                fetch_html("https://example.com")
+                 patch("tools.scraper.urllib3.HTTPSConnectionPool", return_value=pool):
+                text, _ = fetch_html("https://example.com")
+            self.assertEqual(len(text), MAX_BYTES)
+            self.assertEqual(sum(requested), MAX_BYTES)  # never asks the socket for more than the cap
+            response.close.assert_called_once()
 
     def test_profile_not_scraped_as_company_homepage(self):
         from tools.scraper import enrich_lead

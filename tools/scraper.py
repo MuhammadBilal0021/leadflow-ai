@@ -9,6 +9,7 @@ import urllib3
 
 from agent.runtime import check_run, RunStopped, run_bounded
 from tools.urls import clean_url, profile_kind, public_ip
+from tools.search import resolve_website
 
 MAX_BYTES = 512 * 1024
 MAX_REDIRECTS = 3
@@ -25,16 +26,6 @@ def public_addresses(host, port):
     return addresses
 
 
-def _content_length(headers):
-    raw = (headers.get("Content-Length") or "").strip()
-    if not raw:
-        return 0
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return 0
-
-
 def _response_charset(headers):
     content_type = headers.get("Content-Type", "")
     for part in content_type.split(";")[1:]:
@@ -42,6 +33,13 @@ def _response_charset(headers):
         if name.lower() == "charset" and value:
             return value.strip().strip('"').strip("'")
     return "utf-8"
+
+
+def _decode(body, headers):
+    try:
+        return body.decode(_response_charset(headers), errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
 
 
 def _open_url(address, port, parsed, remaining):
@@ -96,10 +94,10 @@ def fetch_html(url, timeout=6):
                 raise ValueError("Not an HTML success response")
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 raise ValueError("Compressed responses are not accepted")
-            if _content_length(response.headers) > MAX_BYTES:
-                raise ValueError("Page too large")
+            # Large pages (common with modern site builders) are read only up to MAX_BYTES and parsed as-is;
+            # the byte cap is never exceeded, the rest of the page is simply not downloaded.
             body = bytearray()
-            while True:
+            while len(body) < MAX_BYTES:
                 check_run()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -107,16 +105,11 @@ def fetch_html(url, timeout=6):
                 connection = response.connection
                 if connection and connection.sock:
                     connection.sock.settimeout(min(3, remaining))
-                chunk = response.read1(min(32768, MAX_BYTES + 1 - len(body)), decode_content=False)
+                chunk = response.read1(min(32768, MAX_BYTES - len(body)), decode_content=False)
                 if not chunk:
-                    encoding = _response_charset(response.headers)
-                    try:
-                        return bytes(body).decode(encoding, errors="replace"), url
-                    except LookupError:
-                        return bytes(body).decode("utf-8", errors="replace"), url
+                    break
                 body.extend(chunk)
-                if len(body) > MAX_BYTES:
-                    raise ValueError("Page too large")
+            return _decode(bytes(body[:MAX_BYTES]), response.headers), url
         finally:
             if response:
                 response.close()
@@ -128,7 +121,8 @@ def page_text(html):
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "iframe"]):
         tag.decompose()
-    meta = soup.find("meta", attrs={"name": "description"})
+    # Sites that render with JavaScript often have little body text but still ship a description.
+    meta = soup.find("meta", attrs={"name": "description"}) or soup.find("meta", attrs={"property": "og:description"})
     description = meta.get("content", "") if meta else ""
     return " ".join((description + " " + soup.get_text(" ", strip=True)).split())[:6000]
 
@@ -137,6 +131,11 @@ def enrich_lead(lead):
     check_run()
     lead = dict(lead)
     url = lead.get("website")
+    if not url:
+        # Profile-only companies (LinkedIn, Crunchbase, YC) often list their website in the profile text.
+        url = resolve_website(lead)
+        if url:
+            lead.update(website=url, website_source="found_in_profile")
     if not url or profile_kind(url):
         lead["enrichment_status"] = "profile_only"
         return lead

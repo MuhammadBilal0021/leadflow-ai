@@ -18,7 +18,9 @@ Return only a JSON object matching the supplied schema. No markdown.
 A quotation proves only that a source says something; do not claim independent verification."""
 
 _PACE_LOCK = threading.Lock()
-_NEXT_ALLOWED_AT = 0.0
+# Per-model pacing: each Gemini model has its own requests-per-minute and per-day quota.
+_NEXT_ALLOWED_AT: dict[str, float] = {}
+_LAST_USED: dict[str, float] = {}
 # A model whose quota is exhausted is skipped (in favour of the fallback) until this monotonic time.
 _BLOCKED_LOCK = threading.Lock()
 _BLOCKED_UNTIL: dict[str, float] = {}
@@ -59,32 +61,48 @@ def active_model():
     return fallback if fallback and _is_blocked(primary) else primary
 
 
+def spread_load():
+    """Use the primary and fallback models side by side (each has its own quota). GEMINI_SPREAD_LOAD=false disables."""
+    return os.getenv("GEMINI_SPREAD_LOAD", "true").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def candidate_models(exclude=()):
+    primary = gemini_model()
+    fallback = gemini_fallback_model(primary)
+    configured = [primary] + ([fallback] if fallback else [])
+    if not spread_load():
+        configured = [active_model()]
+    available = [m for m in configured if m not in exclude and not _is_blocked(m)]
+    return available or [m for m in configured if m not in exclude][:1]
+
+
+def _rpm():
+    try:
+        rpm = int(os.getenv("GEMINI_RPM", "").strip())
+    except ValueError:
+        return None
+    return rpm if rpm > 0 else None
+
+
+def _reserve_model(models):
+    """Pick the model with the earliest free slot (least recently used on ties) and reserve that slot."""
+    rpm = _rpm()
+    with _PACE_LOCK:
+        now = time.monotonic()
+        model = min(models, key=lambda m: (max(now, _NEXT_ALLOWED_AT.get(m, 0.0)), _LAST_USED.get(m, 0.0)))
+        start = max(now, _NEXT_ALLOWED_AT.get(model, 0.0))
+        if rpm:
+            _NEXT_ALLOWED_AT[model] = start + 60.0 / rpm
+        _LAST_USED[model] = start + 1e-6
+    return model, start - now
+
+
 def _wait_backoff(seconds):
     context = current_run.get()
     if context:
         context.wait(seconds)
     else:
         time.sleep(seconds)
-
-
-def _pace_requests():
-    raw = os.getenv("GEMINI_RPM", "").strip()
-    if not raw:
-        return
-    try:
-        rpm = int(raw)
-    except ValueError:
-        return
-    if rpm <= 0:
-        return
-    interval = 60.0 / rpm
-    global _NEXT_ALLOWED_AT
-    with _PACE_LOCK:
-        now = time.monotonic()
-        wait = max(0.0, _NEXT_ALLOWED_AT - now)
-        _NEXT_ALLOWED_AT = max(now, _NEXT_ALLOWED_AT) + interval
-    if wait > 0:
-        _wait_backoff(wait)
 
 
 def _is_retryable_api_error(exc):
@@ -119,7 +137,7 @@ def complete_json(instructions, payload, schema, validate_fn=None):
     key = gemini_api_key()
     if not key:
         raise RuntimeError("Live model is not configured")
-    model_name = active_model()
+    exclude = set()  # models that failed for this request
     system_instruction = SYSTEM_RULES + "\n" + instructions
     contents = [json.dumps(payload, ensure_ascii=False)]
     rate_retries = 0
@@ -130,7 +148,9 @@ def complete_json(instructions, payload, schema, validate_fn=None):
     with genai.Client(api_key=key, http_options=http_opts) as client:
         for _ in range(5):
             require_time(MIN_SECONDS_FOR_CALL)
-            _pace_requests()
+            model_name, wait = _reserve_model(candidate_models(exclude))
+            if wait > 0:
+                _wait_backoff(wait)
             require_time(MIN_SECONDS_FOR_CALL)
             count_usage(llm_requests=1)
             try:
@@ -157,20 +177,21 @@ def complete_json(instructions, payload, schema, validate_fn=None):
                     validate_fn(parsed)
                 return parsed
             except APIError as exc:
-                fallback = gemini_fallback_model(model_name)
+                has_other = any(m != model_name for m in candidate_models(exclude | {model_name}))
                 if _is_quota_exhausted(exc):
                     daily = "PerDay" in str(exc)
                     _block_model(model_name, DAILY_QUOTA_COOLDOWN_SECONDS if daily else QUOTA_COOLDOWN_SECONDS)
-                    if fallback:
-                        model_name = fallback
+                    if has_other:
+                        exclude.add(model_name)
                         continue
                     raise
-                if not _is_retryable_api_error(exc) or rate_retries >= 3:
-                    if fallback and _is_retryable_api_error(exc):
-                        _block_model(model_name, RATE_COOLDOWN_SECONDS)
-                        model_name = fallback
-                        rate_retries = 0
-                        continue
+                if not _is_retryable_api_error(exc):
+                    raise
+                if has_other:
+                    _block_model(model_name, RATE_COOLDOWN_SECONDS)
+                    exclude.add(model_name)
+                    continue
+                if rate_retries >= 3:
                     raise
                 rate_retries += 1
                 _wait_backoff((4, 8, 15)[rate_retries - 1])

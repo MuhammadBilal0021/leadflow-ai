@@ -358,6 +358,44 @@ def _site_label(host):
     return labels[-2] if len(labels) >= 2 else labels[0]
 
 
+# Links in profile text that are never the company's own website.
+NOT_A_COMPANY_SITE = {
+    "linkedin.com", "crunchbase.com", "ycombinator.com", "github.com", "google.com", "goo.gl", "bit.ly", "apple.com",
+    "medium.com", "wellfound.com", "angel.co", "tracxn.com", "pitchbook.com", "glassdoor.com", "g2.com",
+}
+WEBSITE_LINE_RE = re.compile(r"\bWebsite:\s*(\S+)", re.IGNORECASE)
+LINK_RE = re.compile(r"https?://[^\s)\]\"'<>,]+|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s)\]\"'<>,]*", re.IGNORECASE)
+LEGAL_SUFFIXES = {"inc", "llc", "ltd", "limited", "gmbh", "corp", "corporation", "co", "plc", "ag", "sa", "bv", "oy", "ab"}
+
+
+def _name_matches_domain(name, host):
+    words = [w for w in re.findall(r"[a-z0-9]+", str(name or "").lower()) if w not in LEGAL_SUFFIXES]
+    full, label = "".join(words), _norm(_site_label(host))
+    return len(full) >= 4 and len(label) >= 4 and (full in label or label in full)
+
+
+def resolve_website(lead):
+    """Find a profile-only company's own website in its source text; only accept a domain that matches its name."""
+    texts = [str(source.get("text", "")) for source in lead.get("sources", [])]
+    candidates = [m.group(1) for text in texts for m in WEBSITE_LINE_RE.finditer(text)]
+    candidates += [m.group(0) for text in texts for m in LINK_RE.finditer(text)]
+    for raw in candidates:
+        raw = raw.rstrip(".;:)]")
+        try:
+            url = clean_url(raw if raw.lower().startswith("http") else "https://" + raw)
+            if profile_kind(url):
+                continue
+        except (ValueError, UnicodeError):
+            continue
+        host = urlsplit(url).hostname or ""
+        bare = host.removeprefix("www.")
+        if any(bare == domain or bare.endswith("." + domain) for domain in NOT_A_COMPANY_SITE | set(EXCLUDED_DOMAINS)):
+            continue
+        if _name_matches_domain(lead.get("company_name"), host):
+            return f"{urlsplit(url).scheme}://{urlsplit(url).netloc}/"
+    return ""
+
+
 NOT_AN_OPERATING_COMPANY_RE = re.compile(
     # "X is a member of an association" describes a company, not an association.
     r"\b(?:is|are)\s+(?:the|a|an)\b(?![^.]{0,60}?\b(?:member|part|partner|supporter|founder|founding)\b)"

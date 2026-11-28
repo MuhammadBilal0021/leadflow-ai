@@ -43,7 +43,9 @@ def search_node(state):
 
 @stage("enrich")
 def enrich_node(state):
-    leads = add_evidence_to_leads(enrich_all_leads(state.get("leads", [])), state["target_industry"])
+    # Fact search first: its results often contain the website of companies found only as profiles,
+    # which enrichment can then find and read.
+    leads = enrich_all_leads(add_evidence_to_leads(state.get("leads", []), state["target_industry"]))
     # Company pages and fact searches often reveal a trade body or investor that the search snippet hid.
     return {"leads": drop_non_target_organisations(leads, state["target_industry"])}
 

@@ -109,16 +109,21 @@ def quota_error():
                                        "message": "You exceeded your current quota, please check your plan."}})
 
 
+def reset_model_state():
+    for state in (llm._BLOCKED_UNTIL, llm._NEXT_ALLOWED_AT, llm._LAST_USED):
+        state.clear()
+
+
 class ProviderAndTimeTests(unittest.TestCase):
     def setUp(self):
-        llm._BLOCKED_UNTIL.clear()
+        reset_model_state()
         self.env = patch.dict(os.environ, {"GEMINI_API_KEY": "test", "GEMINI_MODEL": "primary-model",
                                            "GEMINI_FALLBACK_MODEL": "fallback-model", "GEMINI_RPM": ""})
         self.env.start()
 
     def tearDown(self):
         self.env.stop()
-        llm._BLOCKED_UNTIL.clear()
+        reset_model_state()
 
     def test_exhausted_primary_model_is_skipped_on_later_calls(self):
         from pydantic import BaseModel
@@ -229,6 +234,86 @@ class SecondRoundTests(unittest.TestCase):
         self.assertEqual(medtech["company_name"], "MedTech Europe")
         self.assertEqual([l["company_name"] for l in drop_non_target_organisations([medtech, agency, member], "Digital health")],
                          ["Founda"])
+
+
+class QuickWinTests(unittest.TestCase):
+    """Short quotes, partial page reads, websites found in profiles, and two models side by side."""
+
+    def setUp(self):
+        reset_model_state()
+        self.env = patch.dict(os.environ, {"GEMINI_API_KEY": "test", "GEMINI_MODEL": "model-a",
+                                           "GEMINI_FALLBACK_MODEL": "model-b", "GEMINI_RPM": "",
+                                           "GEMINI_SPREAD_LOAD": "true"})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        reset_model_state()
+
+    def test_short_verbatim_quote_no_longer_fails_the_company_and_is_shown_in_context(self):
+        from tools.scorer import Assessment, apply_assessment
+        text = "Industry: Software Development. ## Employees - Now: 450 [...] ## Products and services"
+        lead = {"company_name": "Karbon", "sources": [{"id": "s0", "url": "https://x.example", "text": text,
+                                                       "kind": "evidence_search", "retrieved_at": "t"}]}
+        requirements = criterion_inputs("Accounting software", "1,000+ employees")
+        raw = {"score": 30, "reason": "Too small.", "facts": [
+                   {"field": "employees", "value": "450", "citation": {"source_id": "s0", "quote": "Now: 450"}}],
+               "criteria": [{"id": "c0", "verdict": "unknown", "citations": []},
+                            {"id": "c1", "verdict": "mismatch", "citations": [{"source_id": "s0", "quote": "Now: 450"}]}]}
+        result = apply_assessment(lead, Assessment.model_validate(raw), requirements)
+        quote = result["criteria"][1]["citations"][0]["quote"]
+        self.assertIn("Employees - Now: 450", quote)
+        self.assertEqual(result["facts"]["employees"]["value"], "450")
+        self.assertEqual(result["qualification_status"], "not_qualified")
+        bad = dict(raw, criteria=[raw["criteria"][0], {"id": "c1", "verdict": "match",
+                                                       "citations": [{"source_id": "s0", "quote": "Now: 12"}]}])
+        self.assertEqual(apply_assessment(lead, Assessment.model_validate(bad), requirements)["criteria"][1]["verdict"],
+                         "unknown")  # short quotes must still exist in the source
+
+    def test_website_is_found_in_profile_text_only_when_the_domain_matches(self):
+        from tools.search import resolve_website
+
+        def lead(name, text):
+            return {"company_name": name, "sources": [{"text": text}]}
+        self.assertEqual(resolve_website(lead("Founda", "Website: http://www.foundahealth.com Industry: Hospitals")),
+                         "http://www.foundahealth.com/")
+        self.assertEqual(resolve_website(lead("Mudrantar Corp", "See www.mudrantar.com.")), "https://www.mudrantar.com/")
+        self.assertEqual(resolve_website(lead("OfficeTools by CARET", "Website: www.officetools.com")),
+                         "https://www.officetools.com/")
+        for text in ["Website: https://www.unrelated-agency.com", "https://www.linkedin.com/company/founda",
+                     "https://twitter.com/founda", "https://founda.medium.com/post", "no links here"]:
+            with self.subTest(text=text):
+                self.assertEqual(resolve_website(lead("Founda", text)), "")
+
+    def test_enrichment_reads_the_website_found_in_a_profile(self):
+        from tools.scraper import enrich_lead
+        lead = {"company_name": "Founda", "website": "", "profile_url": "https://www.linkedin.com/company/founda",
+                "sources": [{"id": "s0", "text": "Website: https://www.foundahealth.com", "url": "u", "kind": "k",
+                             "retrieved_at": "t"}]}
+        page = "<html><body><p>" + "Founda connects hospitals across Europe. " * 5 + "</p></body></html>"
+        with patch("tools.scraper.fetch_html", return_value=(page, "https://www.foundahealth.com/about")) as fetch:
+            result = enrich_lead(lead)
+        self.assertEqual(fetch.call_args.args[0], "https://www.foundahealth.com/")
+        self.assertEqual(result["website"], "https://www.foundahealth.com/")
+        self.assertEqual(result["website_source"], "found_in_profile")
+        self.assertEqual(result["enrichment_status"], "enriched")
+        self.assertEqual(result["sources"][-1]["kind"], "company_page")
+
+    def test_requests_alternate_between_models_and_respect_each_models_pace(self):
+        self.assertEqual([llm._reserve_model(llm.candidate_models())[0] for _ in range(4)],
+                         ["model-a", "model-b", "model-a", "model-b"])
+        reset_model_state()
+        with patch.dict(os.environ, {"GEMINI_RPM": "60"}):
+            waits = [llm._reserve_model(llm.candidate_models()) for _ in range(4)]
+        self.assertEqual([m for m, _ in waits], ["model-a", "model-b", "model-a", "model-b"])
+        self.assertLess(waits[1][1], 0.1)             # the second model has its own free slot
+        self.assertAlmostEqual(waits[2][1], 1.0, 1)   # model-a waits for its own 60-per-minute pace
+
+    def test_spreading_can_be_turned_off(self):
+        with patch.dict(os.environ, {"GEMINI_SPREAD_LOAD": "false"}):
+            self.assertEqual(llm.candidate_models(), ["model-a"])
+            llm._block_model("model-a", 60)
+            self.assertEqual(llm.candidate_models(), ["model-b"])
 
 
 class EvidenceSearchTests(unittest.TestCase):

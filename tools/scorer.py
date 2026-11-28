@@ -12,7 +12,9 @@ SCORING_RESERVE_SECONDS = 35
 class Citation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_id: str = Field(max_length=20)
-    quote: str = Field(min_length=12, max_length=1200)
+    # Short quotes ("Now: 450") are allowed but must still appear verbatim; they are widened to their sentence below.
+    # A minimum of 12 here used to invalidate the whole assessment and fail the company.
+    quote: str = Field(min_length=3, max_length=1200)
 
 
 class Criterion(BaseModel):
@@ -68,8 +70,29 @@ def valid_citation(citation, sources):
     match = re.search(re.escape(quote), text, flags=re.IGNORECASE)
     if not match:
         return None
-    return {"source_id": citation.source_id, "quote": match.group(0), "url": source["url"],
+    shown = match.group(0)
+    if len(shown) < SHORT_QUOTE_CHARS:
+        shown = _surrounding_sentence(text, match.start(), match.end())
+    return {"source_id": citation.source_id, "quote": shown, "url": source["url"],
             "kind": source["kind"], "retrieved_at": source["retrieved_at"]}
+
+
+SHORT_QUOTE_CHARS = 40
+SENTENCE_END_RE = re.compile(r"[.!?](?=\s)|\s[|·•]\s")
+HEADING_RE = re.compile(r"#{1,6}\s")
+
+
+def _surrounding_sentence(text, start, end, max_side=160, fallback_side=60):
+    """Widen a short verbatim match to its sentence or section ("## Headcount - Now: 31") so it can be reviewed."""
+    window = max(0, start - max_side)
+    boundaries = [m.end() for m in SENTENCE_END_RE.finditer(text, window, start)]
+    boundaries += [m.start() for m in HEADING_RE.finditer(text, window, start)]
+    left = max(boundaries) if boundaries else max(0, start - fallback_side)
+    limit = min(len(text), end + max_side)
+    after = [m.start() + 1 for m in [SENTENCE_END_RE.search(text, end, limit)] if m]
+    after += [m.start() for m in [HEADING_RE.search(text, end, limit)] if m]
+    right = min(after) if after else min(len(text), end + fallback_side)
+    return text[left:right].strip(" |·•-")
 
 
 def _fact_in_quote(value, quote):
