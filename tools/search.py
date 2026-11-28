@@ -23,7 +23,7 @@ EXCLUDED_DOMAINS = [
     "growthlist.co", "fundup.ai", "topstartups.io", "multiples.vc", "newsfilter.io",
     "facebook.com", "instagram.com", "twitter.com", "x.com", "tiktok.com", "pinterest.com",
     "bizbuysell.com", "gregslist.com", "cutshort.io", "indeed.com", "ziprecruiter.com", "podbean.com",
-    "vertexaisearch.cloud.google.com",
+    "vertexaisearch.cloud.google.com", "tavily.com",
 ]
 EDITORIAL_PATH_PARTS = (
     "/blog/", "/news/", "/guides/", "/article/", "/articles/", "/press/",
@@ -33,7 +33,17 @@ EDITORIAL_PATH_PARTS = (
     "/glossary/", "/wiki/", "/dictionary/", "/events/",
 )
 # Path segments (or hyphenated words within them) that mark a non-company page on a company's own site.
-NON_COMPANY_SEGMENT_WORDS = {"blog", "news", "press", "newsroom", "careers", "career", "jobs", "job", "podcast", "webinar", "webinars"}
+NON_COMPANY_SEGMENT_WORDS = {
+    "blog", "news", "press", "newsroom", "careers", "career", "jobs", "job", "podcast", "webinar", "webinars",
+    # A vendor's page about selling *to* an industry ("/solutions/for-healthcare") is not a company in it.
+    "solutions", "solution", "marketing", "customers", "case", "studies",
+}
+# Organisations that are not operating companies (trade bodies, lists of companies).
+NON_COMPANY_TITLE_RE = re.compile(
+    r"\b(association|federation|alliance|consortium|chamber of commerce|trade body)\b|"
+    r"\b(companies|startups|firms|vendors|businesses)\s+(in|headquartered|based|located|from|for)\b",
+    re.IGNORECASE,
+)
 NON_HTML_EXTS = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".xml")
 LISTICLE_TITLE_RE = re.compile(
     r"(^|\b)(\d[\d,+]*\s+[a-z\s]{0,35}\b(startups|companies|tools|platforms|firms|vendors|vc firms|apps)\b|"
@@ -54,7 +64,7 @@ def _is_editorial_or_listicle(url: str, title: str, kind: str | None) -> bool:
     if any(word in host for word in ("magazine", "newsfilter", "newswire")):
         return True
     lowered_title = title.lower()
-    if " vs " in lowered_title or LISTICLE_TITLE_RE.search(title):
+    if " vs " in lowered_title or LISTICLE_TITLE_RE.search(title) or NON_COMPANY_TITLE_RE.search(title):
         return True
     path = parsed.path.lower()
     if path.endswith(NON_HTML_EXTS):
@@ -328,10 +338,67 @@ def company_display_name(url, title):
         if from_title and (_norm(slug) in _norm(from_title) or _norm(from_title) in _norm(slug)):
             return from_title
         return " ".join(slug.replace("_", " ").replace("-", " ").split()).title() or "Unknown company"
-    if from_title:
-        return from_title
-    host = (urlsplit(url).hostname or "").removeprefix("www.")
-    return host.split(".")[0].replace("-", " ").title() or "Unknown company"
+    label = _site_label(urlsplit(url).hostname or "")
+    # A website title is often a tagline ("Practice management software for accountants"); trust it only when it
+    # names the site itself.
+    # "MedTech Europe, from diagnosis to cure" -> "MedTech Europe": try the part before a comma first.
+    for candidate in dict.fromkeys([from_title.split(", ")[0].strip(), from_title]) if from_title else []:
+        first_word = _norm(candidate.split()[0]) if candidate else ""
+        if candidate and (_norm(label) in _norm(candidate) or _norm(candidate) in _norm(label)
+                          or (len(first_word) >= 3 and first_word in _norm(label))):
+            return candidate
+    return label.replace("-", " ").title() or "Unknown company"
+
+
+def _site_label(host):
+    """The registrable name of a host: tax.thomsonreuters.com -> thomsonreuters, acme.co.uk -> acme."""
+    labels = host.lower().removeprefix("www.").split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in {"co", "com", "org", "net", "ac"}:
+        return labels[-3]
+    return labels[-2] if len(labels) >= 2 else labels[0]
+
+
+NOT_AN_OPERATING_COMPANY_RE = re.compile(
+    # "X is a member of an association" describes a company, not an association.
+    r"\b(?:is|are)\s+(?:the|a|an)\b(?![^.]{0,60}?\b(?:member|part|partner|supporter|founder|founding)\b)"
+    r"[^.]{0,60}?\b(?:trade association|industry association|association|federation|"
+    r"trade body|industry body|non-?profit|executive agency|government agency|public body)\b", re.IGNORECASE)
+# Public bodies named as such ("European Health and Digital Executive Agency").
+PUBLIC_BODY_NAME_RE = re.compile(r"\b(agency|ministry|commission|authority|department of)\b", re.IGNORECASE)
+INVESTOR_RE = re.compile(
+    r"\b(?:is|are)\s+(?:the|a|an)\b[^.]{0,60}?\b(?:venture capital|vc firm|investment firm|private equity|"
+    r"venture fund|investor)\b", re.IGNORECASE)
+INVESTOR_NAME_RE = re.compile(r"\b(ventures|capital|vc)\s*$", re.IGNORECASE)
+INVESTING_INDUSTRY_RE = re.compile(r"venture|invest|capital|private equity|\bvc\b|fund", re.IGNORECASE)
+
+
+def _self_descriptions(lead):
+    """The first source's opening, plus any sentence in any source that starts with the company's own name."""
+    sources = lead.get("sources") or []
+    texts = [" ".join(str(sources[0].get("text", "")).split())[:500]] if sources else []
+    words = re.findall(r"[A-Za-z0-9]+", lead.get("company_name", ""))
+    if words:
+        name = r"[\W_]*".join(re.escape(word) for word in words)
+        for source in sources:
+            text = " ".join(str(source.get("text", "")).split())
+            texts += [m.group(0) for m in re.finditer(r"(?<![A-Za-z0-9])" + name + r"[^.]{0,120}", text, re.IGNORECASE)]
+    return texts
+
+
+def drop_non_target_organisations(leads, target_industry):
+    """Remove trade bodies and public agencies, and investors unless the user is looking for investors."""
+    looking_for_investors = bool(INVESTING_INDUSTRY_RE.search(str(target_industry or "")))
+    kept = []
+    for lead in leads:
+        descriptions = _self_descriptions(lead)
+        if any(NOT_AN_OPERATING_COMPANY_RE.search(text) for text in descriptions) or \
+                PUBLIC_BODY_NAME_RE.search(lead["company_name"]):
+            continue
+        if not looking_for_investors and (any(INVESTOR_RE.search(text) for text in descriptions)
+                                          or INVESTOR_NAME_RE.search(lead["company_name"])):
+            continue
+        kept.append(lead)
+    return kept
 
 
 def merge_duplicate_leads(leads, max_sources=5):

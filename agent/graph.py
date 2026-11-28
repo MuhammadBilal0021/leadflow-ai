@@ -4,8 +4,9 @@ import time
 from langgraph.graph import StateGraph, END
 from agent.state import AgentState
 from agent.runtime import check_run, emit, current_run
-from tools.search import search_companies, extract_company_info, merge_duplicate_leads
+from tools.search import search_companies, extract_company_info, merge_duplicate_leads, drop_non_target_organisations
 from tools.scraper import enrich_all_leads
+from tools.evidence import add_evidence_to_leads
 from tools.scorer import score_all_leads
 from tools.email_writer import write_all_emails
 
@@ -35,13 +36,16 @@ def search_node(state):
         return {"leads": [], "errors": [result["error"]], "status": "failed",
                 "is_complete": False, "final_summary": result["error"]}
     leads = merge_duplicate_leads([extract_company_info(raw) for raw in result["results"]])
+    leads = drop_non_target_organisations(leads, state["target_industry"])
     return {"leads": leads[:state.get("num_leads", 10)],
             "search_queries": result["queries_used"], "errors": result.get("warnings", [])}
 
 
 @stage("enrich")
 def enrich_node(state):
-    return {"leads": enrich_all_leads(state.get("leads", []))}
+    leads = add_evidence_to_leads(enrich_all_leads(state.get("leads", [])), state["target_industry"])
+    # Company pages and fact searches often reveal a trade body or investor that the search snippet hid.
+    return {"leads": drop_non_target_organisations(leads, state["target_industry"])}
 
 
 @stage("score")

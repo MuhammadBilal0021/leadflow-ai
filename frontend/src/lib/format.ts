@@ -49,6 +49,8 @@ const SOURCE_KIND: Record<string, string> = {
   search_snippet: 'Search snippet',
   company_page: 'Company page',
   fictional_fixture: 'Fictional sample source',
+  evidence_search: 'Company fact search',
+  gemini_search_grounding: 'Google search result',
 };
 const RUN_STATUS: Record<string, string> = { complete: 'Complete', partial: 'Partial', failed: 'Failed' };
 

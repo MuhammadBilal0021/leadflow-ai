@@ -6,6 +6,8 @@ from unittest.mock import MagicMock, patch
 
 from google.genai.errors import ClientError
 
+# Graph tests must never reach the paid per-company evidence search, even when .env has a Tavily key.
+os.environ["EVIDENCE_SEARCH"] = "false"
 import tools.llm as llm
 from agent.runtime import RunContext, current_run
 from tools.scorer import split_icp_clauses, criterion_inputs, score_lead
@@ -176,6 +178,107 @@ class ProviderAndTimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "partial")
         self.assertEqual({lead["scoring_status"] for lead in result["leads"]}, {"time_limit"})
         self.assertTrue(any("time limit" in error for error in result["errors"]))
+
+
+class SecondRoundTests(unittest.TestCase):
+    """Problems seen in the 20-company digital-health and accounting runs."""
+
+    def test_more_non_company_pages_are_rejected(self):
+        for url, title in [
+            ("https://tavily.com/knowledge/company/XGpiEuxQxVWd", "Digital Health"),
+            ("https://commercetools.com/solutions/for-healthcare", "Healthcare eCommerce Platform & Procurement"),
+            ("https://www.salesforce.com/healthcare/b2b-healthcare-marketing", "B2B Healthcare Marketing"),
+            ("https://example.org/", "European Digital Health Association"),
+            ("https://example.com/", "Cybersecurity companies headquartered in Germany"),
+        ]:
+            with self.subTest(url=url):
+                self.assertFalse(keep(url, title))
+
+    def test_website_taglines_are_not_used_as_company_names(self):
+        self.assertEqual(company_display_name(clean_url("https://taxdome.com/"),
+                                              "Practice management software for accountants"), "Taxdome")
+        self.assertEqual(company_display_name(clean_url("https://tax.thomsonreuters.com/us/en/cs-professional-suite"),
+                                              "Accounting practice management software"), "Thomsonreuters")
+        self.assertEqual(company_display_name(clean_url("https://www.getcanopy.com/"), "Canopy | Tax practice"), "Canopy")
+        self.assertEqual(company_display_name(clean_url("https://acme.co.uk/"), "Acme Payments"), "Acme Payments")
+
+    def test_trade_bodies_and_investors_are_dropped_unless_investors_are_wanted(self):
+        from tools.search import drop_non_target_organisations
+
+        def lead(name, text):
+            return {"company_name": name, "sources": [{"text": text}]}
+        leads = [
+            lead("MedTech Europe", "MedTech Europe is the European trade association for the medical technology industry."),
+            lead("Hpi Ventures", "Early-stage fund."),
+            lead("Tapio Capital", "Tapio Capital is an early-stage venture capital firm built for founders."),
+            lead("Founda", "Founda is a Dutch digital health company connecting hospitals and patients."),
+        ]
+        self.assertEqual([l["company_name"] for l in drop_non_target_organisations(leads, "Digital health")], ["Founda"])
+        self.assertEqual([l["company_name"] for l in drop_non_target_organisations(leads, "Venture capital")],
+                         ["Hpi Ventures", "Tapio Capital", "Founda"])
+
+    def test_trade_body_revealed_only_by_a_later_source_is_dropped(self):
+        from tools.search import drop_non_target_organisations
+        medtech = {"company_name": company_display_name(clean_url("https://www.medtecheurope.org/"),
+                                                        "MedTech Europe, from diagnosis to cure"),
+                   "sources": [{"text": "Europe's medical technology sector delivers world-class solutions."},
+                               {"text": "About us. MedTech Europe is the European trade association representing "
+                                        "the medical technology industries."}]}
+        agency = {"company_name": "European Health and Digital Executive Agency", "sources": [{"text": "Funding calls."}]}
+        member = {"company_name": "Founda", "sources": [{"text": "Founda is a member of a digital health association."}]}
+        self.assertEqual(medtech["company_name"], "MedTech Europe")
+        self.assertEqual([l["company_name"] for l in drop_non_target_organisations([medtech, agency, member], "Digital health")],
+                         ["Founda"])
+
+
+class EvidenceSearchTests(unittest.TestCase):
+    def test_company_name_matching_is_whole_word_and_ignores_legal_suffixes(self):
+        from tools.evidence import core_name, mentions_company
+        self.assertEqual(core_name("Stovall Construction, Inc."), "Stovall Construction")
+        self.assertTrue(mentions_company("Stovall Construction is family owned", "Stovall Construction, Inc."))
+        self.assertTrue(mentions_company("Accounting-Seed raised a Series B", "Accounting Seed"))
+        self.assertFalse(mentions_company("I play the ukulele", "Uku"))
+        self.assertFalse(mentions_company("anything", "AB"))
+
+    def test_only_results_about_the_company_are_added(self):
+        from tools import evidence
+        client = MagicMock()
+        client.search.return_value = {"usage": {"credits": 1}, "results": [
+            {"url": "https://news.example/a", "title": "Founda raises Series A",
+             "content": "Founda, based in Amsterdam, has 60 employees."},
+            {"url": "https://news.example/b", "title": "Other company", "content": "Medinas raised a seed round."},
+            {"url": "https://founda.example/", "title": "Already a source", "content": "Founda home"},
+        ]}
+        lead = {"company_name": "Founda", "sources": [
+            {"id": "s0", "url": "https://founda.example/", "text": "x", "kind": "search_snippet", "retrieved_at": "t"}]}
+        context = RunContext()
+        token = current_run.set(context)
+        try:
+            result = evidence.add_evidence(lead, client, "Digital health")
+        finally:
+            current_run.reset(token)
+        self.assertEqual([s["url"] for s in result["sources"]], ["https://founda.example/", "https://news.example/a"])
+        self.assertEqual(result["sources"][1]["id"], "s1")
+        self.assertEqual(result["sources"][1]["kind"], "evidence_search")
+        self.assertEqual(result["evidence_status"], "found")
+        self.assertEqual(context.metrics["search_credits"], 1)
+        self.assertIn('"Founda"', client.search.call_args.kwargs["query"])
+        self.assertEqual(len(lead["sources"]), 1)  # the input lead is not mutated
+
+    def test_search_failure_keeps_the_lead(self):
+        from tools import evidence
+        client = MagicMock()
+        client.search.side_effect = RuntimeError("provider down")
+        result = evidence.add_evidence({"company_name": "Founda", "sources": []}, client, "Digital health")
+        self.assertEqual(result["evidence_status"], "unavailable")
+
+    def test_evidence_search_can_be_switched_off(self):
+        from tools import evidence
+        with patch.dict(os.environ, {"EVIDENCE_SEARCH": "false", "TAVILY_API_KEY": "x", "SEARCH_PROVIDER": "tavily"}), \
+             patch("tools.evidence.TavilyClient") as tavily:
+            leads = [{"company_name": "Founda", "sources": []}]
+            self.assertIs(evidence.add_evidence_to_leads(leads, "x"), leads)
+            tavily.assert_not_called()
 
 
 if __name__ == "__main__":

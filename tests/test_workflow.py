@@ -1,5 +1,9 @@
+import os
 import unittest
 from unittest.mock import patch, MagicMock
+
+# Graph tests must never reach the paid per-company evidence search, even when .env has a Tavily key.
+os.environ["EVIDENCE_SEARCH"] = "false"
 from agent.graph import build_graph
 from tools.search import search_companies, extract_company_info
 from agent.demo import run_demo, fixture_data
