@@ -8,7 +8,7 @@ This is a fixed four-stage AI workflow. It does not find verified recipient addr
 
 ## Run the sample without API keys
 
-Use Python 3.12 or 3.13. Node 22+ is only needed for frontend tests.
+Use Python 3.12 or 3.13. The built web interface is committed in `static/`, so Node is only needed to change the frontend.
 
 Windows PowerShell:
 
@@ -97,7 +97,6 @@ Blank rates mean **unavailable**, not zero. Estimates are not invoices: failed r
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-node --test tests/frontend.test.cjs
 .\.venv\Scripts\python.exe -m evals.evaluate
 .\.venv\Scripts\python.exe -m scripts.benchmark
 .\.venv\Scripts\python.exe -m pip_audit -r requirements.lock --disable-pip --no-deps --strict
@@ -113,7 +112,22 @@ python -m evals.evaluate --live --output evals/live-results.json
 
 This uses Gemini API quota/credits, does not search/scrape, and does not measure real-world discovery quality. Expand the labelled dataset with genuine, permissioned source snapshots before making portfolio accuracy claims. `test_gemini.py` is also an explicitly invoked live smoke check; importing it never calls the API.
 
-CI runs backend/frontend tests, the offline evaluation, and the lockfile advisory scan on Python 3.12 and 3.13. It requires no API secrets. Refresh dependency pins and the complete lock together, then rerun tests and the scan. An audit only covers advisories known at scan time.
+CI runs the backend tests, the offline evaluation, and the lockfile advisory scan on Python 3.12 and 3.13, plus a frontend job (typecheck, tests, runtime `npm audit`, and a check that the committed `static/` bundle matches a fresh build). It requires no API secrets. Refresh dependency pins and the complete lock together, then rerun tests and the scan. An audit only covers advisories known at scan time.
+
+## Frontend development
+
+The interface is React 19 + TypeScript + Tailwind CSS, built with Vite from `frontend/` into `static/`. Use Node 22+:
+
+```bash
+cd frontend
+npm ci
+npm run dev        # http://localhost:5173, proxies /api to the backend on :8000
+npm run typecheck
+npm test
+npm run build      # rewrites ../static; commit the result
+```
+
+Run the backend (`python app.py`) alongside `npm run dev`. The built bundle loads only same-origin scripts and styles, so the server's Content-Security-Policy is unchanged. Untrusted text is rendered through React's escaping; external links go through `safeUrl`, and a test rejects raw HTML sinks in `frontend/src`. `frontend/.npmrc` enables `legacy-peer-deps` because npm 10 crashes resolving Vitest's optional peers; every required peer is pinned explicitly.
 
 ## Architecture and portfolio notes
 
