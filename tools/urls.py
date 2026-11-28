@@ -52,11 +52,20 @@ def clean_url(value: str) -> str:
     return urlunsplit((parsed.scheme, authority, parsed.path or "/", parsed.query, ""))
 
 
+NON_COMPANY_SLUGS = {
+    "industry", "industries", "location", "locations", "batch", "batches",
+    "jobs", "top-companies", "tags", "tag", "founders", "search", "about",
+    "categories", "category", "collections", "collection",
+}
+
+
 def _profile_slug_parts(path: str, prefix: str) -> list[str]:
     if not path.startswith(prefix):
         return []
     rest = [part for part in path[len(prefix):].split("/") if part]
-    if not rest:
+    if not rest or rest[0].lower() in NON_COMPANY_SLUGS:
+        return []
+    if prefix == "/companies/" and len(rest) > 1:
         return []
     prefix_parts = [part for part in prefix.split("/") if part]
     return prefix_parts + [rest[0]]

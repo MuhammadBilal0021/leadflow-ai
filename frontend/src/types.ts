@@ -25,6 +25,9 @@ export interface Criterion {
   requirement: string;
   verdict: Verdict;
   citations?: Citation[];
+  /** "rule" when code decided a headcount or funding-stage requirement from the quotes. */
+  checked_by?: string;
+  rule_note?: string;
 }
 
 export interface Fact {
@@ -55,6 +58,7 @@ export interface Metrics {
   llm_requests?: number;
   search_requests?: number;
   search_credits?: number;
+  page_reads?: number;
   input_tokens?: number;
   output_tokens?: number;
   stage_seconds?: Record<string, number>;

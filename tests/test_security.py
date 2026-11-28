@@ -25,6 +25,8 @@ class URLTests(unittest.TestCase):
         self.assertNotEqual(company_key("https://builtin.com/company/hireatlas"),
                             company_key("https://builtin.com/company/peopleharbor"))
         self.assertEqual(profile_kind("https://builtin.com/company/hireatlas"), "builtin.com")
+        self.assertEqual(profile_kind("https://www.ycombinator.com/companies/stripe"), "ycombinator.com")
+        self.assertEqual(profile_kind("https://www.ycombinator.com/companies/industry/saas"), "directory")
         self.assertEqual(profile_kind("https://www.crunchbase.com/organization/"), "directory")
         self.assertEqual(company_key("https://www.acme.com/about"), company_key("https://acme.com/pricing"))
         self.assertIsNone(profile_kind("https://crunchbase.com.attacker.com/organization/a"))
@@ -67,17 +69,29 @@ class URLTests(unittest.TestCase):
             fetch_html("https://example.com")
         pool.urlopen.assert_called_once()
 
-    def test_large_or_compressed_response_rejected(self):
-        for headers, chunks in [
-            ({"Content-Type": "text/html", "Content-Length": str(MAX_BYTES + 1)}, None),
-            ({"Content-Type": "text/html", "Content-Encoding": "gzip"}, None),
-            ({"Content-Type": "text/html"}, [b"x" * (MAX_BYTES + 1)]),
-        ]:
+    def test_compressed_response_rejected(self):
+        pool = MagicMock()
+        pool.urlopen.return_value = self.response(headers={"Content-Type": "text/html", "Content-Encoding": "gzip"})
+        with patch("tools.scraper.public_addresses", return_value=["93.184.216.34"]), \
+             patch("tools.scraper.urllib3.HTTPSConnectionPool", return_value=pool), self.assertRaises(ValueError):
+            fetch_html("https://example.com")
+
+    def test_large_response_is_truncated_at_the_byte_cap(self):
+        for headers in [{"Content-Type": "text/html", "Content-Length": str(MAX_BYTES * 4)}, {"Content-Type": "text/html"}]:
+            requested = []
+            response = self.response(headers=headers)
+            def read1(amount, decode_content=False):
+                requested.append(amount)
+                return b"x" * amount  # an endless page
+            response.read1.side_effect = read1
             pool = MagicMock()
-            pool.urlopen.return_value = self.response(headers=headers, chunks=chunks)
+            pool.urlopen.return_value = response
             with patch("tools.scraper.public_addresses", return_value=["93.184.216.34"]), \
-                 patch("tools.scraper.urllib3.HTTPSConnectionPool", return_value=pool), self.assertRaises(ValueError):
-                fetch_html("https://example.com")
+                 patch("tools.scraper.urllib3.HTTPSConnectionPool", return_value=pool):
+                text, _ = fetch_html("https://example.com")
+            self.assertEqual(len(text), MAX_BYTES)
+            self.assertEqual(sum(requested), MAX_BYTES)  # never asks the socket for more than the cap
+            response.close.assert_called_once()
 
     def test_profile_not_scraped_as_company_homepage(self):
         from tools.scraper import enrich_lead
@@ -187,6 +201,29 @@ class EvidenceTests(unittest.TestCase):
             parsed = complete_json("Score", {"x": 1}, Assessment)
         self.assertEqual(parsed.score, self.case["score"])
         self.assertEqual(client.models.generate_content.call_count, 3)
+        cfg = client.models.generate_content.call_args.kwargs["config"]
+        self.assertIsNone(cfg.response_schema)
+        self.assertEqual(cfg.response_json_schema.get("additionalProperties"), False)
+
+    def test_llm_fails_over_on_daily_quota_error(self):
+        import json as json_mod
+        from google.genai.errors import APIError
+        from tools.llm import complete_json
+        valid = json_mod.dumps(case_assessment(self.case, self.requirements).model_dump())
+        good_msg = MagicMock(text=valid, parsed=None, usage_metadata=None)
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.models.generate_content.side_effect = [
+            APIError(429, {"error": {"message": "PerDay quota exceeded; check your plan"}}),
+            good_msg,
+        ]
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "gemini-4-hydrogen",
+                                       "GEMINI_FALLBACK_MODEL": "gemini-3.5-flash-lite"}), \
+             patch("tools.llm.genai.Client", return_value=client):
+            parsed = complete_json("Score", {"x": 1}, Assessment)
+        self.assertEqual(parsed.score, self.case["score"])
+        models = [c.kwargs["model"] for c in client.models.generate_content.call_args_list]
+        self.assertEqual(models, ["gemini-4-hydrogen", "gemini-3.5-flash-lite"])
 
     def test_cancelled_run_stops_scoring(self):
         context = RunContext()

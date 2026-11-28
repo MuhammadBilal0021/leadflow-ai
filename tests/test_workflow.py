@@ -1,5 +1,10 @@
+import os
 import unittest
 from unittest.mock import patch, MagicMock
+
+# Graph tests must never reach the paid per-company evidence search, even when .env has a Tavily key.
+os.environ["EVIDENCE_SEARCH"] = "false"
+os.environ["TAVILY_PAGE_READS"] = "false"
 from agent.graph import build_graph
 from tools.search import search_companies, extract_company_info
 from agent.demo import run_demo, fixture_data
@@ -55,6 +60,9 @@ class WorkflowTests(unittest.TestCase):
             {"url": "https://www.crunchbase.com/organization/", "title": "Index", "content": "Directory"},
             {"url": "https://techcrunch.com/2026/01/01/cedarhire-raises-20m", "title": "CedarHire raises $20M Series A", "content": "News"},
             {"url": "https://example.com/blog/hr-startups", "title": "10 HR Tech Startups To Watch In 2026", "content": "Listicle"},
+            {"url": "https://www.ycombinator.com/companies/industry/saas", "title": "SaaS Startups", "content": "Index"},
+            {"url": "https://example.com/report.pdf", "title": "Report", "content": "PDF"},
+            {"url": "https://example.com/list", "title": "14,140+ Funded SaaS Startups 2026", "content": "Directory"},
         ]
         client = MagicMock()
         client.search.return_value = {"results": raw}

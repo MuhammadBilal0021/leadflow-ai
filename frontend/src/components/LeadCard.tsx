@@ -89,7 +89,12 @@ function Evidence({ lead }: { lead: Lead }) {
                       </figcaption>
                     </figure>
                   ))}
-                  {verdict === 'unknown' && !(criterion.citations ?? []).length && (
+                  {criterion.checked_by === 'rule' && criterion.rule_note && (
+                    <p className="mt-2 text-xs text-ink-2">
+                      <span className="font-medium text-ink">Checked by rule:</span> {criterion.rule_note}
+                    </p>
+                  )}
+                  {verdict === 'unknown' && !(criterion.citations ?? []).length && !criterion.rule_note && (
                     <p className="mt-2 text-xs text-ink-3">No quote in the retrieved sources supports or contradicts this.</p>
                   )}
                 </li>
@@ -175,7 +180,7 @@ export function LeadCard({ lead, onCopyError }: { lead: Lead; onCopyError?: () =
   const criteria = lead.criteria ?? [];
   const matched = criteria.filter((c) => verdictOf(c) === 'match').length;
   const facts = lead.facts ?? {};
-  const scoringFailed = lead.scoring_status === 'failed';
+  const scoringFailed = lead.scoring_status === 'failed' || lead.scoring_status === 'time_limit';
   const toggle = (panel: 'evidence' | 'draft') => setOpen((current) => (current === panel ? null : panel));
 
   return (

@@ -29,7 +29,8 @@ function RunDetails({ result }: { result: RunResult }) {
     ['Cost per match', m.estimated_cost_per_qualified_lead_usd == null ? '–' : formatUsd(m.estimated_cost_per_qualified_lead_usd)],
     ['Model calls', formatCount(m.llm_requests)],
     ['Search calls', formatCount(m.search_requests)],
-    ['Search credits', formatCount(m.search_credits)],
+    ['Tavily credits', formatCount(m.search_credits)],
+    ['Pages read via Tavily', formatCount(m.page_reads)],
     ['Tokens in / out', `${formatCount(m.input_tokens)} / ${formatCount(m.output_tokens)}`],
   ];
   const stages = STAGES.filter((stage) => m.stage_seconds?.[stage] !== undefined);

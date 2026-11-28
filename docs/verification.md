@@ -48,3 +48,20 @@ The browser UI was rebuilt in React 19, TypeScript and Tailwind CSS (`frontend/`
 | Backend regression suite against the new bundle | 40 passed |
 | Browser walkthrough (Chromium, 1440 px and 390 px) | Sample run, filters, evidence, drafts, live-mode form and a rejected live start verified; no console errors or horizontal scrolling |
 | Text contrast | Muted text 6.2:1 and primary button 6.3:1 against their backgrounds |
+
+## Live-run quality work — 29 November 2026
+
+Measured with real Tavily and Gemini free-tier calls on Windows, Python 3.13, through the HTTP server, using two 20-company searches: US accounting practice software (US-based, 10-50 employees, bootstrapped or seed) and European digital health (Europe-based, Series A or B, B2B selling to hospitals). Earlier five-company runs covered HR tech, UK payments, German cybersecurity, Texas construction and developer tools.
+
+| Check | Before | After |
+| --- | --- | --- |
+| 20-company run completes | 0 of 3 (timed out at 240 s, nothing saved) | Every run completed, about 75 s |
+| Failed model requests | 44 of 44 to `gemini-4-hydrogen` (daily quota of 20) | 0 (Flash Lite models, two side by side) |
+| Companies failing to score | 1-2 per run (quotes under 12 characters invalidated the assessment) | 0 |
+| Company websites read | 1-4 of 20 | 5-8 of 20, plus profile pages for almost all |
+| Tavily credits per 20-company run | 4 (no fact lookup) | 17-22 (page reads plus targeted fact searches) |
+| Relevant real companies (hand-checked, accounting run) | about 5 of 24 | about 15 of 20 |
+
+Rule-based headcount and funding checks were replayed on 60 saved companies: they agreed with the model on all 30 clear cases, downgraded 3 weak matches ("is a YC company" or "Early Stage VC" counted as seed) and filled 1 unknown from a verified quote. Unit tests: 77 backend and 18 frontend tests passed; the offline policy evaluation stayed at 6/6.
+
+Not measured: precision on a labelled real-world set. These are small samples from live search, whose results vary between runs; treat the numbers as indicative.

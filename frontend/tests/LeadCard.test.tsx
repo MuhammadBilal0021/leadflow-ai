@@ -59,4 +59,20 @@ describe('LeadCard', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Scoring unavailable');
     expect(screen.queryByText(/requirements matched/)).toBeNull();
   });
+
+  it('shows when code decided a requirement and why', async () => {
+    const ruled = lead({
+      criteria: [{ id: 'c1', requirement: 'ICP requirement: 10-50 employees', verdict: 'match', checked_by: 'rule',
+        rule_note: '31 employees is within 10-50', citations: [quote('## Headcount - Now: 31')] }],
+    });
+    render(<LeadCard lead={ruled} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: /evidence/i }));
+    expect(screen.getByText('31 employees is within 10-50')).toBeInTheDocument();
+    expect(screen.getByText('Checked by rule:')).toBeInTheDocument();
+  });
+
+  it('explains companies that were not scored before the time limit', () => {
+    render(<LeadCard lead={lead({ scoring_status: 'time_limit', score: null, qualification_status: 'needs_review', criteria: [], email_draft: '', email_status: 'skipped' })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Not scored before the time limit');
+  });
 });

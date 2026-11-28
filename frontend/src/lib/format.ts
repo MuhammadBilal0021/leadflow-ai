@@ -37,16 +37,21 @@ const EMAIL_STATUS: Record<string, string> = {
   skipped: 'No draft (not a match)',
   failed: 'Draft unavailable',
   not_requested: 'No draft',
+  time_limit: 'No draft (time limit reached)',
 };
 const SCORING_STATUS: Record<string, string> = {
   complete: 'Scored',
   failed: 'Scoring unavailable',
   pending: 'Not scored',
+  time_limit: 'Not scored before the time limit',
 };
 const SOURCE_KIND: Record<string, string> = {
   search_snippet: 'Search snippet',
   company_page: 'Company page',
+  profile_page: 'Company profile page',
   fictional_fixture: 'Fictional sample source',
+  evidence_search: 'Company fact search',
+  gemini_search_grounding: 'Google search result',
 };
 const RUN_STATUS: Record<string, string> = { complete: 'Complete', partial: 'Partial', failed: 'Failed' };
 

@@ -1,0 +1,4 @@
+# The committed frontend bundle must be byte-identical to a fresh build on any OS (CI compares them).
+# Keep LF line endings in the frontend sources and the built output, including Windows checkouts.
+frontend/** text=auto eol=lf
+static/** text=auto eol=lf
