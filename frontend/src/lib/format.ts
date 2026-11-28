@@ -48,6 +48,7 @@ const SCORING_STATUS: Record<string, string> = {
 const SOURCE_KIND: Record<string, string> = {
   search_snippet: 'Search snippet',
   company_page: 'Company page',
+  profile_page: 'Company profile page',
   fictional_fixture: 'Fictional sample source',
   evidence_search: 'Company fact search',
   gemini_search_grounding: 'Google search result',

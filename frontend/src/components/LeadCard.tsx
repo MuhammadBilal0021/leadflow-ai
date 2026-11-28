@@ -89,7 +89,12 @@ function Evidence({ lead }: { lead: Lead }) {
                       </figcaption>
                     </figure>
                   ))}
-                  {verdict === 'unknown' && !(criterion.citations ?? []).length && (
+                  {criterion.checked_by === 'rule' && criterion.rule_note && (
+                    <p className="mt-2 text-xs text-ink-2">
+                      <span className="font-medium text-ink">Checked by rule:</span> {criterion.rule_note}
+                    </p>
+                  )}
+                  {verdict === 'unknown' && !(criterion.citations ?? []).length && !criterion.rule_note && (
                     <p className="mt-2 text-xs text-ink-3">No quote in the retrieved sources supports or contradicts this.</p>
                   )}
                 </li>

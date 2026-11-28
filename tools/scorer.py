@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from agent.runtime import check_run, require_time, RunStopped, TimeBudgetExceeded, run_bounded
 from tools.llm import complete_json
+from tools.rules import apply_rules
 
 QUALIFIED_THRESHOLD = 60
 SCORING_RESERVE_SECONDS = 35
@@ -125,6 +126,15 @@ def apply_assessment(company, assessment, requirements):
         citations = [c for item in result.citations if (c := valid_citation(item, sources))]
         verdict = result.verdict if citations else "unknown"
         criteria.append(dict(requirement, verdict=verdict, citations=citations))
+    facts = {key: {"status": "unknown", "value": None, "citation": None}
+             for key in ["industry", "location", "employees", "funding"]}
+    for fact in assessment.facts:
+        citation = valid_citation(fact.citation, sources) if fact.citation else None
+        if citation and _fact_in_quote(fact.value, citation["quote"]):
+            facts[fact.field] = {"status": "source_supported", "value": " ".join(fact.value.split()),
+                                 "citation": citation}
+    # Headcount and funding-stage requirements are decided by code from the verified quotes.
+    criteria = apply_rules(criteria, facts)
     verdicts = [c["verdict"] for c in criteria]
     score = assessment.score
     if "mismatch" in verdicts:
@@ -133,13 +143,6 @@ def apply_assessment(company, assessment, requirements):
         status, score = "needs_review", min(score, 59)
     else:
         status = "qualified" if score >= QUALIFIED_THRESHOLD else "needs_review"
-    facts = {key: {"status": "unknown", "value": None, "citation": None}
-             for key in ["industry", "location", "employees", "funding"]}
-    for fact in assessment.facts:
-        citation = valid_citation(fact.citation, sources) if fact.citation else None
-        if citation and _fact_in_quote(fact.value, citation["quote"]):
-            facts[fact.field] = {"status": "source_supported", "value": " ".join(fact.value.split()),
-                                 "citation": citation}
     return dict(company, score=score, score_reason=assessment.reason, criteria=criteria, facts=facts,
                 qualification_status=status, scoring_status="complete")
 

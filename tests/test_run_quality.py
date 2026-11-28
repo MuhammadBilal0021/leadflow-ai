@@ -267,8 +267,11 @@ class QuickWinTests(unittest.TestCase):
         self.assertEqual(result["qualification_status"], "not_qualified")
         bad = dict(raw, criteria=[raw["criteria"][0], {"id": "c1", "verdict": "match",
                                                        "citations": [{"source_id": "s0", "quote": "Now: 12"}]}])
-        self.assertEqual(apply_assessment(lead, Assessment.model_validate(bad), requirements)["criteria"][1]["verdict"],
-                         "unknown")  # short quotes must still exist in the source
+        checked = apply_assessment(lead, Assessment.model_validate(bad), requirements)["criteria"][1]
+        # The invented short quote is dropped; the verified headcount fact still decides the requirement.
+        self.assertNotIn("Now: 12", " ".join(c["quote"] for c in checked["citations"]))
+        self.assertEqual(checked["verdict"], "mismatch")
+        self.assertEqual(checked["rule_note"], "450 employees is outside 1,000+")
 
     def test_website_is_found_in_profile_text_only_when_the_domain_matches(self):
         from tools.search import resolve_website
@@ -314,6 +317,67 @@ class QuickWinTests(unittest.TestCase):
             self.assertEqual(llm.candidate_models(), ["model-a"])
             llm._block_model("model-a", 60)
             self.assertEqual(llm.candidate_models(), ["model-b"])
+
+
+class RuleTests(unittest.TestCase):
+    """Code, not the model, decides headcount and funding-stage requirements from verified quotes."""
+
+    def test_requirement_parsing(self):
+        from tools.rules import allowed_stages, classify_requirement, employee_range
+        self.assertEqual(employee_range("10-50 employees"), (10, 50))
+        self.assertEqual(employee_range("1,000+ employees"), (1000, float("inf")))
+        self.assertEqual(employee_range("under 200 staff"), (0, 200))
+        self.assertEqual(sorted(allowed_stages("Series A or Series B")), ["series_a", "series_b"])
+        self.assertEqual(sorted(allowed_stages("bootstrapped or seed")), ["bootstrapped", "pre_seed", "seed"])
+        self.assertEqual(sorted(allowed_stages("seed to Series B")), ["pre_seed", "seed", "series_a", "series_b"])
+        self.assertIsNone(classify_requirement("ICP requirement: Series A funded with 50-200 employees"))
+        self.assertIsNone(classify_requirement("Industry: Seed-stage VC"))
+        self.assertIsNone(classify_requirement("ICP requirement: US-based"))
+
+    def test_evidence_parsing_from_real_quotes(self):
+        from tools.rules import employee_count, latest_stage
+        inf = float("inf")
+        for text, expected in [("Canopy Tax had 217 employees in December 2024", (217, 217)),
+                               ("## Headcount - Now: 31", (31, 31)), ("Company size: 51-200 employees", (51, 200)),
+                               ("Team Size:4", (4, 4)), ("Powered by a workforce of 1000+ professionals", (1000, inf)),
+                               ("Trusted by 3,500+ organizations", None), ("Employees grew 30% last year", None)]:
+            with self.subTest(text=text):
+                self.assertEqual(employee_count(text), expected)
+        for text, expected in [("Last round: Pre Seed Round 2019-03-03", "pre_seed"),
+                               ("raised $40 million in Series B funding", "series_b"),
+                               ("Series A 2024-12-11 13.00M USD - Seed Round 2023 - Pre Seed Round", "series_a"),
+                               ("Latest Deal Type Early Stage VC", None),
+                               ("The company was acquired by Intuit in 2021", "acquired")]:
+            with self.subTest(text=text):
+                self.assertEqual(latest_stage(text), expected)
+
+    def test_rules_override_the_model_and_block_unverifiable_matches(self):
+        from tools.rules import apply_rules
+
+        def criterion(requirement, verdict, *quotes):
+            return {"id": "c1", "requirement": requirement, "verdict": verdict,
+                    "citations": [{"quote": q, "url": "u", "kind": "k", "retrieved_at": "t", "source_id": "s0"}
+                                  for q in quotes]}
+        results = apply_rules([
+            criterion("ICP requirement: 10-50 employees", "mismatch", "## Headcount - Now: 31"),
+            criterion("ICP requirement: bootstrapped or seed", "match", "Latest Deal Type Early Stage VC"),
+            criterion("ICP requirement: Series A or Series B", "match", "Its latest funding round was a Seed round."),
+            criterion("ICP requirement: US-based", "match", "Headquarters: Austin, Texas"),
+        ], {})
+        self.assertEqual([r["verdict"] for r in results], ["match", "unknown", "mismatch", "match"])
+        self.assertEqual(results[0]["rule_note"], "31 employees is within 10-50")
+        self.assertEqual(results[0]["checked_by"], "rule")
+        self.assertNotIn("checked_by", results[3])  # location is still judged by the model
+
+    def test_verified_fact_decides_when_the_model_left_it_unknown(self):
+        from tools.rules import apply_rules
+        fact = {"status": "source_supported", "value": "217",
+                "citation": {"quote": "Canopy Tax had 217 employees in December 2024.", "url": "u", "kind": "k",
+                             "retrieved_at": "t", "source_id": "s1"}}
+        [result] = apply_rules([{"id": "c1", "requirement": "ICP requirement: 10-50 employees", "verdict": "unknown",
+                                 "citations": []}], {"employees": fact})
+        self.assertEqual(result["verdict"], "mismatch")
+        self.assertEqual(result["citations"][0]["quote"], "Canopy Tax had 217 employees in December 2024.")
 
 
 class EvidenceSearchTests(unittest.TestCase):
