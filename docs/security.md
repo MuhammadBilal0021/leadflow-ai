@@ -4,7 +4,7 @@
 
 | Risk | Control |
 | --- | --- |
-| Untrusted result HTML | Text nodes and DOM properties; no dynamic HTML or inline event handlers; CSP |
+| Untrusted result HTML | React text rendering only; links filtered by `safeUrl`; a source test bans raw HTML sinks and `eval`; same-origin bundle under CSP |
 | Internal-network scraping | Strict URL syntax, public-address checks on every DNS result and redirect, connections pinned to checked IP, preserved TLS SNI and hostname validation |
 | Oversized/slow scraping | Standard ports only, redirect cap, bounded body, identity encoding, connect/read limits and cooperative deadlines |
 | API spending abuse | Explicit live token, bounded inputs, per-session/IP quotas, shared daily start budget, two active workers |

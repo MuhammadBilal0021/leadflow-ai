@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart TD
-    UI[Browser: sample or live] --> API[FastAPI: session, validation, live access]
+    UI[React + TypeScript UI: sample or live] --> API[FastAPI: session, validation, live access]
     API --> Limits[Transactional quotas and bounded workers]
     Limits --> Sample[Fictional offline workflow]
     Limits --> Graph[LangGraph fixed workflow]
@@ -19,6 +19,10 @@ flowchart TD
     DB --> Export[Formula-safe CSV export]
     Export --> UI
 ```
+
+## Frontend
+
+The UI in `frontend/` is a Vite + React + TypeScript + Tailwind app. `npm run build` writes a static bundle to `static/`, which FastAPI serves at `/` and `/static`. The bundle is committed so the app runs with Python alone; CI rebuilds it and fails if the committed copy is stale. The UI reads the same JSON and SSE endpoints as before; no backend changes were required.
 
 ## Boundaries and state
 

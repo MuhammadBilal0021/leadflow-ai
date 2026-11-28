@@ -33,3 +33,18 @@ Use `python -m evals.evaluate --live` to measure the configured model on the sam
 Real runs measure stage durations, elapsed time, provider calls and token/credit usage. Cost is calculated only when provider rates are configured. The sample's cost and provider usage are zero.
 
 ![Verified sample results](screenshots/sample-results.png)
+
+## Frontend rewrite — 28 November 2026
+
+The browser UI was rebuilt in React 19, TypeScript and Tailwind CSS (`frontend/`), with the built bundle committed to `static/`. Verified on Linux with Python 3.13 and Node 22:
+
+| Check | Result |
+| --- | --- |
+| Frontend typecheck (`tsc --noEmit`, strict) | Passed |
+| Frontend tests (Vitest + Testing Library) | 16 passed, including untrusted-content rendering, unsafe-link filtering, SSE parsing, sample/live request bodies and error states |
+| Security test sensitivity | Deliberately bypassing `safeUrl` made the untrusted-content test fail |
+| Runtime npm audit (`--omit=dev`) | No known vulnerabilities |
+| Reproducible build | Two clean builds produced identical bundles |
+| Backend regression suite against the new bundle | 40 passed |
+| Browser walkthrough (Chromium, 1440 px and 390 px) | Sample run, filters, evidence, drafts, live-mode form and a rejected live start verified; no console errors or horizontal scrolling |
+| Text contrast | Muted text 6.2:1 and primary button 6.3:1 against their backgrounds |
