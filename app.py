@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.runtime import RunContext, RunStopped, current_run
 from storage import Store, CapacityError, digest, export_csv
+from tools.llm import gemini_api_key
+from tools.search import search_provider
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
@@ -92,18 +94,33 @@ def allowed_origins():
 def estimate_cost(metrics, demo):
     if demo:
         return 0.0
-    names = ["GROQ_INPUT_USD_PER_MILLION", "GROQ_OUTPUT_USD_PER_MILLION", "TAVILY_USD_PER_CREDIT"]
-    if not all(os.getenv(name) for name in names):
+    in_rate_raw = os.getenv("GEMINI_INPUT_USD_PER_MILLION", "").strip()
+    out_rate_raw = os.getenv("GEMINI_OUTPUT_USD_PER_MILLION", "").strip()
+    if not in_rate_raw or not out_rate_raw:
+        return None
+    credits = metrics.get("search_credits", 0) or 0
+    tavily_rate_raw = os.getenv("TAVILY_USD_PER_CREDIT", "").strip()
+    if credits > 0 and not tavily_rate_raw:
         return None
     try:
-        rates = [float(os.environ[name]) for name in names]
-        if any(not 0 <= rate < 100000 for rate in rates):
+        in_rate = float(in_rate_raw)
+        out_rate = float(out_rate_raw)
+        tavily_rate = float(tavily_rate_raw) if tavily_rate_raw else 0.0
+        if any(not 0 <= rate < 100000 for rate in [in_rate, out_rate, tavily_rate]):
             return None
-        return round(metrics["input_tokens"] * rates[0] / 1e6 +
-                     metrics["output_tokens"] * rates[1] / 1e6 +
-                     metrics["search_credits"] * rates[2], 6)
+        return round(metrics["input_tokens"] * in_rate / 1e6 +
+                     metrics["output_tokens"] * out_rate / 1e6 +
+                     credits * tavily_rate, 6)
     except ValueError:
         return None
+
+
+def live_providers_ready():
+    if not gemini_api_key():
+        return False
+    if search_provider() == "tavily" and not os.getenv("TAVILY_API_KEY", "").strip():
+        return False
+    return True
 
 
 def create_app(db_path=None):
@@ -159,8 +176,7 @@ def create_app(db_path=None):
             response.set_cookie("leadflow_session", token, httponly=True, samesite="strict",
                                 secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
                                 max_age=7 * 86400, path="/")
-        return {"live_available": all(os.getenv(key) for key in
-                ["APP_ACCESS_TOKEN", "GROQ_API_KEY", "TAVILY_API_KEY"]),
+        return {"live_available": bool(os.getenv("APP_ACCESS_TOKEN", "").strip()) and live_providers_ready(),
                 "demo_notice": "Sample companies are fictional. No APIs or live research are used."}
 
     @application.get("/api/runs")
@@ -197,7 +213,7 @@ def create_app(db_path=None):
             supplied = request.headers.get("authorization", "").removeprefix("Bearer ")
             if not configured or not hmac.compare_digest(supplied.encode(), configured.encode()):
                 raise HTTPException(401, "A valid live access token is required.")
-            if not os.getenv("GROQ_API_KEY") or not os.getenv("TAVILY_API_KEY"):
+            if not live_providers_ready():
                 raise HTTPException(503, "Live providers are not configured.")
         if not application.state.slots.acquire(blocking=False):
             raise HTTPException(429, "Two runs are already active. Try again shortly.")

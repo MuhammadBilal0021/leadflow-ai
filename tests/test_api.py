@@ -21,8 +21,9 @@ from storage import export_csv
 class APITests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.env = patch.dict(os.environ, {"APP_ACCESS_TOKEN": "test-token", "GROQ_API_KEY": "test-groq",
-            "TAVILY_API_KEY": "test-tavily", "COOKIE_SECURE": "false", "MAX_LIVE_RUNS_PER_DAY": "50"})
+        self.env = patch.dict(os.environ, {"APP_ACCESS_TOKEN": "test-token", "GEMINI_API_KEY": "test-gemini",
+            "TAVILY_API_KEY": "test-tavily", "SEARCH_PROVIDER": "auto", "COOKIE_SECURE": "false",
+            "MAX_LIVE_RUNS_PER_DAY": "50"})
         self.env.start()
         self.app = create_app(Path(self.temp.name) / "runs.sqlite3")
         self.client = TestClient(self.app)
@@ -61,6 +62,10 @@ class APITests(unittest.TestCase):
         with patch.dict(os.environ, {"APP_ACCESS_TOKEN": ""}):
             self.assertEqual(self.client.post("/api/run", json=live,
                 headers={"Authorization": "Bearer test-token"}).status_code, 401)
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "SEARCH_PROVIDER": "auto"}):
+            self.assertTrue(self.client.get("/api/session").json()["live_available"])
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "SEARCH_PROVIDER": "tavily"}):
+            self.assertFalse(self.client.get("/api/session").json()["live_available"])
 
     def test_validation_and_body_limit(self):
         for update in [{"num_leads": -1}, {"num_leads": 0}, {"num_leads": 1000000},
@@ -214,9 +219,13 @@ class ExportTests(unittest.TestCase):
 
     def test_cost_not_invented(self):
         metrics = {"input_tokens": 1000000, "output_tokens": 1000000, "search_credits": 2}
-        with patch.dict(os.environ, {"GROQ_INPUT_USD_PER_MILLION": "", "GROQ_OUTPUT_USD_PER_MILLION": "",
+        with patch.dict(os.environ, {"GEMINI_INPUT_USD_PER_MILLION": "", "GEMINI_OUTPUT_USD_PER_MILLION": "",
                                     "TAVILY_USD_PER_CREDIT": ""}):
             self.assertIsNone(estimate_cost(metrics, False))
-        with patch.dict(os.environ, {"GROQ_INPUT_USD_PER_MILLION": "1", "GROQ_OUTPUT_USD_PER_MILLION": "2",
+        with patch.dict(os.environ, {"GEMINI_INPUT_USD_PER_MILLION": "1", "GEMINI_OUTPUT_USD_PER_MILLION": "2",
                                     "TAVILY_USD_PER_CREDIT": "0.1"}):
             self.assertEqual(estimate_cost(metrics, False), 3.2)
+        with patch.dict(os.environ, {"GEMINI_INPUT_USD_PER_MILLION": "1", "GEMINI_OUTPUT_USD_PER_MILLION": "2",
+                                    "TAVILY_USD_PER_CREDIT": ""}):
+            self.assertIsNone(estimate_cost(metrics, False))
+            self.assertEqual(estimate_cost({"input_tokens": 1000000, "output_tokens": 1000000, "search_credits": 0}, False), 3.0)

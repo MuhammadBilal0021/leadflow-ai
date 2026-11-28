@@ -82,12 +82,37 @@ class WorkflowTests(unittest.TestCase):
             current_run.reset(token)
 
     def test_demo_never_calls_providers(self):
-        with patch("tools.llm.Groq", side_effect=AssertionError("network")), \
+        with patch("tools.llm.genai.Client", side_effect=AssertionError("network")), \
              patch("tools.search.TavilyClient", side_effect=AssertionError("network")):
             result = run_demo(dict(self.initial(), num_leads=6))
         self.assertEqual(len(result["leads"]), 6)
         self.assertEqual(sum(l["qualification_status"] == "qualified" for l in result["leads"]), 2)
         self.assertTrue(all("MY OFFER" in l["email_draft"] for l in result["leads"] if l["email_draft"]))
+
+    def test_gemini_search_grounding_filters_redirects_and_editorials(self):
+        from tools.search import GroundedCandidate, GroundedSearchResult
+        payload = GroundedSearchResult(candidates=[
+            GroundedCandidate(company_name="AcmeHR", website_url="https://acmehr.com/about",
+                evidence_summary="AcmeHR is a US-based HR tech SaaS startup.", source_urls=[
+                    "https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque123",
+                    "https://www.linkedin.com/company/acmehr",
+                ]),
+            GroundedCandidate(company_name="TechCrunch News", website_url="https://techcrunch.com/2026/01/01/acme-raises",
+                evidence_summary="AcmeHR raises $10M Series A.", source_urls=[]),
+        ])
+        response = MagicMock(text=payload.model_dump_json(), candidates=[], usage_metadata=None)
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.models.generate_content.return_value = response
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key", "TAVILY_API_KEY": "", "SEARCH_PROVIDER": "auto"}), \
+             patch("tools.search.genai.Client", return_value=client):
+            result = search_companies("HR tech", "US-based", [], 10)
+        self.assertIsNone(result["error"])
+        self.assertEqual(len(result["results"]), 1)
+        lead = extract_company_info(result["results"][0])
+        self.assertEqual(lead["website"], "https://acmehr.com/about")
+        self.assertEqual(len(lead["sources"]), 2)
+        self.assertTrue(all("vertexaisearch" not in s["url"] for s in lead["sources"]))
 
     def test_offline_evaluation_is_labelled_as_policy_regression(self):
         report = evaluate()

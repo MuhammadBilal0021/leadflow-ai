@@ -13,7 +13,7 @@ from unittest.mock import patch, MagicMock
 def benchmark():
     with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
         "LEADFLOW_DB": str(Path(directory) / "import.sqlite3"), "APP_ACCESS_TOKEN": "offline-benchmark-only",
-        "GROQ_API_KEY": "unused-placeholder", "TAVILY_API_KEY": "unused-placeholder",
+        "GEMINI_API_KEY": "unused-placeholder", "TAVILY_API_KEY": "unused-placeholder",
     }):
         from app import create_app, RunRequest
         from agent.graph import build_graph  # Preload imports outside the timed section.

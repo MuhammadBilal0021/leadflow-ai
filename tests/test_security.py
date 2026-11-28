@@ -165,18 +165,28 @@ class EvidenceTests(unittest.TestCase):
 
     def test_llm_retries_invalid_json_once(self):
         import json as json_mod
+        from google.genai.errors import APIError
         from tools.llm import complete_json
         valid = json_mod.dumps(case_assessment(self.case, self.requirements).model_dump())
-        bad_msg = MagicMock(choices=[MagicMock(message=MagicMock(content="{not json"))], usage=None)
-        good_msg = MagicMock(choices=[MagicMock(message=MagicMock(content=valid))], usage=None)
+        bad_msg = MagicMock(text="{not json", parsed=None, usage_metadata=None)
+        good_msg = MagicMock(
+            text=valid,
+            parsed=None,
+            usage_metadata=MagicMock(prompt_token_count=12, candidates_token_count=8),
+        )
         client = MagicMock()
         client.__enter__.return_value = client
-        client.chat.completions.create.side_effect = [bad_msg, good_msg]
-        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}), \
-             patch("tools.llm.Groq", return_value=client):
+        client.models.generate_content.side_effect = [
+            APIError(429, {"error": {"message": "rate limit"}}),
+            bad_msg,
+            good_msg,
+        ]
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), \
+             patch("tools.llm.genai.Client", return_value=client), \
+             patch("tools.llm._wait_backoff"):
             parsed = complete_json("Score", {"x": 1}, Assessment)
         self.assertEqual(parsed.score, self.case["score"])
-        self.assertEqual(client.chat.completions.create.call_count, 2)
+        self.assertEqual(client.models.generate_content.call_count, 3)
 
     def test_cancelled_run_stops_scoring(self):
         context = RunContext()

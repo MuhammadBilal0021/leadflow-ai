@@ -1,6 +1,6 @@
 # LeadFlow AI
 
-A source-backed company research and outreach drafting app built with FastAPI, LangGraph, Tavily, and Groq. Discover candidates, inspect the evidence behind their qualification, and review personalized drafts.
+A source-backed company research and outreach drafting app built with FastAPI, LangGraph, Gemini (`google-genai`), and Tavily / Google Search grounding. Discover candidates, inspect the evidence behind their qualification, and review personalized drafts.
 
 This is a fixed four-stage AI workflow. It does not find verified recipient addresses or send emails.
 
@@ -34,13 +34,13 @@ Open [localhost](http://127.0.0.1:8000) and click **Try fictional sample**. The 
 
 Copy `.env.example` to `.env` only if you do not already have a populated `.env`. Preserve existing secrets.
 
-Set `GROQ_API_KEY`, `TAVILY_API_KEY`, and a long random `APP_ACCESS_TOKEN`. Generate a token locally:
+Set `GEMINI_API_KEY` and a long random `APP_ACCESS_TOKEN` (and optionally `TAVILY_API_KEY` for free-tier-friendly web search; set `SEARCH_PROVIDER=auto`, `tavily`, or `gemini`). Generate a token locally:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Restart the server, choose **Live research**, and enter that access token. It stays in page memory and is not included in saved runs. All three settings are required to enable live runs. The model is configurable with `GROQ_MODEL`; confirm that your provider account supports it.
+Restart the server, choose **Live research**, and enter that access token. It stays in page memory and is not included in saved runs. `APP_ACCESS_TOKEN` and `GEMINI_API_KEY` are required for live runs (`TAVILY_API_KEY` is also required when `SEARCH_PROVIDER=tavily`). Note that Gemini Google Search grounding (`SEARCH_PROVIDER=gemini`) on Gemini 3+ models requires billing enabled in Google AI Studio, whereas standard Gemini LLM calls (`GEMINI_MODEL`, default `gemini-4-hydrogen`) and Tavily work on free tiers. Confirm that your provider account supports your chosen model.
 
 The browser submits industry, the full ICP, up to eight extra must-match requirements, a sender offer, and 1-20 desired candidates. Discovery can return fewer candidates. LinkedIn/Crunchbase profiles remain profile URLs; the app does not guess their company domains or scrape directory homepages as company evidence.
 
@@ -86,9 +86,9 @@ This remains a small single-instance app, not a multi-tenant SaaS deployment.
 
 Each report records wall time, stage durations, model/search calls, reported search credits, and input/output tokens. Add your own plan rates to `.env` to calculate estimated total cost and cost per qualified lead:
 
-- `GROQ_INPUT_USD_PER_MILLION`
-- `GROQ_OUTPUT_USD_PER_MILLION`
-- `TAVILY_USD_PER_CREDIT`
+- `GEMINI_INPUT_USD_PER_MILLION`
+- `GEMINI_OUTPUT_USD_PER_MILLION`
+- `TAVILY_USD_PER_CREDIT` (only needed when Tavily search credits are used)
 
 Blank rates mean **unavailable**, not zero. Estimates are not invoices: failed requests and unreported usage may be excluded. Sample mode always records zero API usage.
 
@@ -111,7 +111,7 @@ The default evaluation uses six manually labelled fictional cases and supplied m
 python -m evals.evaluate --live --output evals/live-results.json
 ```
 
-This uses Groq credits, does not search/scrape, and does not measure real-world discovery quality. Expand the labelled dataset with genuine, permissioned source snapshots before making portfolio accuracy claims. `test_groq.py` is also an explicitly invoked live smoke check; importing it never calls the API.
+This uses Gemini API quota/credits, does not search/scrape, and does not measure real-world discovery quality. Expand the labelled dataset with genuine, permissioned source snapshots before making portfolio accuracy claims. `test_gemini.py` is also an explicitly invoked live smoke check; importing it never calls the API.
 
 CI runs backend/frontend tests, the offline evaluation, and the lockfile advisory scan on Python 3.12 and 3.13. It requires no API secrets. Refresh dependency pins and the complete lock together, then rerun tests and the scan. An audit only covers advisories known at scan time.
 

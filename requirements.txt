@@ -2,7 +2,7 @@
 fastapi==0.136.1
 uvicorn==0.46.0
 langgraph==1.2.18
-groq==1.2.0
+google-genai==3.6.1
 tavily-python==0.7.24
 beautifulsoup4==4.14.3
 urllib3==2.8.0

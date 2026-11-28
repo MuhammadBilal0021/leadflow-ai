@@ -40,7 +40,7 @@ def evaluate(live=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--live", action="store_true", help="Uses Groq API credits; never enabled in CI")
+    parser.add_argument("--live", action="store_true", help="Uses Gemini API quota/credits; never enabled in CI")
     parser.add_argument("--output", default="evals/latest.json")
     args = parser.parse_args()
     if args.live:

@@ -1,4 +1,6 @@
 """Opt-in live smoke check. Importing this file never spends API credits."""
+
+
 def main():
     from dotenv import load_dotenv
     from pydantic import BaseModel
