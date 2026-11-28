@@ -32,6 +32,8 @@ class Store:
                 CREATE INDEX IF NOT EXISTS runs_owner ON runs(owner, created);
                 CREATE TABLE IF NOT EXISTS starts (owner TEXT, ip TEXT, live INTEGER, created REAL);
                 CREATE INDEX IF NOT EXISTS starts_created ON starts(created);
+                CREATE TABLE IF NOT EXISTS session_issuances (ip TEXT NOT NULL, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS session_issuances_ip ON session_issuances(ip, created);
             """)
 
     @contextmanager
@@ -51,17 +53,27 @@ class Store:
             row = db.execute("SELECT expires FROM sessions WHERE owner=?", (owner,)).fetchone()
         return owner if row and row[0] > time.time() else None
 
-    def new_session(self):
+    def new_session(self, ip=None):
         now = time.time()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
+            db.execute("DELETE FROM session_issuances WHERE created < ?", (now - 3600,))
             db.execute("DELETE FROM runs WHERE created < ? OR owner NOT IN (SELECT owner FROM sessions)",
                        (now - SESSION_SECONDS,))
+            if ip and db.execute("SELECT count(*) FROM session_issuances WHERE ip=? AND created>?",
+                                 (ip, now - 3600)).fetchone()[0] >= 20:
+                raise CapacityError("Too many new sessions from this address. Try again later.")
+            if db.execute("SELECT count(*) FROM sessions").fetchone()[0] >= 2000:
+                db.execute("DELETE FROM sessions WHERE owner IN ("
+                           "SELECT owner FROM sessions WHERE owner NOT IN (SELECT DISTINCT owner FROM runs) "
+                           "ORDER BY expires ASC LIMIT 500)")
             if db.execute("SELECT count(*) FROM sessions").fetchone()[0] >= 2000:
                 raise CapacityError("Session capacity reached. Try again later.")
             token = secrets.token_urlsafe(32)
             db.execute("INSERT INTO sessions VALUES (?,?)", (digest(token), now + SESSION_SECONDS))
+            if ip:
+                db.execute("INSERT INTO session_issuances VALUES (?,?)", (ip, now))
         return token
 
     def admit(self, owner, ip, live, daily_limit):

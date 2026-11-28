@@ -22,6 +22,10 @@ class URLTests(unittest.TestCase):
     def test_profile_identity_and_host_boundaries(self):
         self.assertNotEqual(company_key("https://www.crunchbase.com/organization/a"),
                             company_key("https://www.crunchbase.com/organization/b"))
+        self.assertNotEqual(company_key("https://builtin.com/company/hireatlas"),
+                            company_key("https://builtin.com/company/peopleharbor"))
+        self.assertEqual(profile_kind("https://builtin.com/company/hireatlas"), "builtin.com")
+        self.assertEqual(profile_kind("https://www.crunchbase.com/organization/"), "directory")
         self.assertEqual(company_key("https://www.acme.com/about"), company_key("https://acme.com/pricing"))
         self.assertIsNone(profile_kind("https://crunchbase.com.attacker.com/organization/a"))
 
@@ -79,8 +83,27 @@ class URLTests(unittest.TestCase):
         from tools.scraper import enrich_lead
         with patch("tools.scraper.fetch_html") as fetch:
             result = enrich_lead({"website": "", "profile_url": "https://crunchbase.com/organization/acme"})
+            builtin = enrich_lead({"website": "https://builtin.com/company/hireatlas"})
         fetch.assert_not_called()
         self.assertEqual(result["enrichment_status"], "profile_only")
+        self.assertEqual(builtin["enrichment_status"], "profile_only")
+
+    def test_enrich_tries_discovered_url_first_and_fetch_falls_back_across_ips(self):
+        from tools.scraper import enrich_lead
+        with patch("tools.scraper.fetch_html", return_value=("<html><body>" + "x" * 120 + "</body></html>", "https://acme.com/platform")) as fetch:
+            result = enrich_lead({"website": "https://acme.com/platform", "sources": []})
+        self.assertEqual(result["enrichment_status"], "enriched")
+        self.assertEqual(fetch.call_args.args[0], "https://acme.com/platform")
+
+        pool = MagicMock()
+        pool.urlopen.return_value = self.response(
+            headers={"Content-Type": "text/html; charset=latin-1", "Content-Length": "bad-header"},
+            chunks=[b"<html>caf\xe9</html>", b""],
+        )
+        with patch("tools.scraper.public_addresses", return_value=["2001:db8::1", "93.184.216.34"]), \
+             patch("tools.scraper.urllib3.HTTPSConnectionPool", side_effect=[OSError("no ipv6"), pool]):
+            text, _ = fetch_html("https://example.com/about")
+        self.assertIn("café", text)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -114,6 +137,16 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result["qualification_status"], "needs_review")
         self.assertLess(result["score"], 60)
 
+    def test_icp_clauses_split_and_citation_matching_is_case_insensitive(self):
+        reqs = criterion_inputs("HR tech SaaS", "US-based, 50-200 employees, Series A or B funded")
+        self.assertEqual(len(reqs), 4)
+        lower_lead = dict(self.lead, sources=[dict(self.lead["sources"][0],
+            text=self.lead["sources"][0]["text"].lower())])
+        raw = case_assessment(self.case, reqs).model_dump()
+        raw["criteria"][0]["citations"][0]["quote"] = "HR tech SaaS company with 80 employees"
+        result = apply_assessment(lower_lead, Assessment.model_validate(raw), reqs)
+        self.assertEqual(result["qualification_status"], "qualified")
+
     def test_incomplete_or_duplicate_criteria_rejected(self):
         raw = case_assessment(self.case, self.requirements).model_dump()
         for criteria in [raw["criteria"][:1], [raw["criteria"][0]] * 2]:
@@ -123,8 +156,27 @@ class EvidenceTests(unittest.TestCase):
     def test_facts_require_literal_value_and_source(self):
         raw = case_assessment(self.case, self.requirements).model_dump()
         raw["facts"][0]["value"] = "Invented industry"
+        raw["facts"][1]["value"] = "us-based"
+        raw["facts"][2]["value"] = "8"
         result = apply_assessment(self.lead, Assessment.model_validate(raw), self.requirements)
         self.assertEqual(result["facts"]["industry"]["status"], "unknown")
+        self.assertEqual(result["facts"]["location"]["status"], "source_supported")
+        self.assertEqual(result["facts"]["employees"]["status"], "unknown")
+
+    def test_llm_retries_invalid_json_once(self):
+        import json as json_mod
+        from tools.llm import complete_json
+        valid = json_mod.dumps(case_assessment(self.case, self.requirements).model_dump())
+        bad_msg = MagicMock(choices=[MagicMock(message=MagicMock(content="{not json"))], usage=None)
+        good_msg = MagicMock(choices=[MagicMock(message=MagicMock(content=valid))], usage=None)
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.chat.completions.create.side_effect = [bad_msg, good_msg]
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}), \
+             patch("tools.llm.Groq", return_value=client):
+            parsed = complete_json("Score", {"x": 1}, Assessment)
+        self.assertEqual(parsed.score, self.case["score"])
+        self.assertEqual(client.chat.completions.create.call_count, 2)
 
     def test_cancelled_run_stops_scoring(self):
         context = RunContext()

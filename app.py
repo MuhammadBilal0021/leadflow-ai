@@ -74,6 +74,21 @@ class BodyLimit:
             await self.app(scope, receive, send)
 
 
+def env_int(name, default, minimum=1):
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
+def allowed_origins():
+    raw = os.getenv("ALLOWED_ORIGIN", "")
+    return {item.strip().rstrip("/") for item in raw.split(",") if item.strip()}
+
+
 def estimate_cost(metrics, demo):
     if demo:
         return 0.0
@@ -126,7 +141,10 @@ def create_app(db_path=None):
 
     def safe_mutation(request: Request):
         origin = request.headers.get("origin")
-        if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+        if not origin:
+            return
+        expected = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+        if origin.rstrip("/") != expected and origin.rstrip("/") not in allowed_origins():
             raise HTTPException(403, "Cross-origin requests are not allowed.")
 
     @application.get("/")
@@ -136,7 +154,8 @@ def create_app(db_path=None):
     @application.get("/api/session")
     def session(request: Request, response: Response):
         if not store.session(request.cookies.get("leadflow_session")):
-            token = store.new_session()
+            ip = digest(request.client.host if request.client else "unknown")
+            token = store.new_session(ip)
             response.set_cookie("leadflow_session", token, httponly=True, samesite="strict",
                                 secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
                                 max_age=7 * 86400, path="/")
@@ -186,7 +205,7 @@ def create_app(db_path=None):
             # Never trust X-Forwarded-For from arbitrary callers.
             ip = digest(request.client.host if request.client else "unknown")
             await asyncio.to_thread(store.admit, identity, ip, not payload.demo,
-                                    int(os.getenv("MAX_LIVE_RUNS_PER_DAY", "50")))
+                                    env_int("MAX_LIVE_RUNS_PER_DAY", 50))
         except BaseException:
             application.state.slots.release()
             raise
@@ -223,7 +242,7 @@ def create_app(db_path=None):
                     result = build_graph().invoke(dict(payload.model_dump(exclude={"demo"}),
                         leads=[], search_queries=[], errors=[], is_complete=False, final_summary=""))
                 context.check()
-                metrics = context.metrics
+                metrics = context.metrics_snapshot()
                 metrics["elapsed_seconds"] = round(time.monotonic() - started, 3)
                 metrics["estimated_cost_usd"] = estimate_cost(metrics, payload.demo)
                 qualified = sum(l.get("qualification_status") == "qualified" for l in result.get("leads", []))
@@ -248,10 +267,15 @@ def create_app(db_path=None):
                 emit({"type": "done"})
                 application.state.slots.release()
 
+        thread = threading.Thread(target=worker, name=f"leadflow-{run_id}", daemon=True)
+        try:
+            thread.start()
+        except BaseException:
+            application.state.slots.release()
+            raise
+
         async def event_stream():
-            thread = threading.Thread(target=worker, name=f"leadflow-{run_id}", daemon=True)
             try:
-                thread.start()
                 while True:
                     if await request.is_disconnected():
                         break
@@ -269,8 +293,6 @@ def create_app(db_path=None):
             finally:
                 disconnected.set()
                 context.cancelled.set()
-                if not thread.ident:
-                    application.state.slots.release()
 
         return StreamingResponse(event_stream(), media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

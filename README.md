@@ -78,7 +78,7 @@ Default protections:
 - Scraping limits redirects, time and bytes, rejects compressed responses, and does not use environment HTTP proxies.
 - Disconnecting cancels future work. An in-flight network request may finish before cancellation is observed. DNS resolver delays can outlive the cooperative deadline.
 
-Run **one Uvicorn worker** for this version. The concurrency semaphore is process-local. Use the default loopback binding for local work. For an internet-facing deployment, put it behind HTTPS and an authenticated reverse proxy with request/time/rate limits, set `COOKIE_SECURE=true`, and restrict outbound networking at the infrastructure layer. Do not distribute the live access token to anonymous demo visitors. Proxy clients share the proxy IP quota unless you add a trusted-proxy design; arbitrary forwarded headers are deliberately ignored.
+Run **one Uvicorn worker** for this version. The concurrency semaphore is process-local. Use the default loopback binding for local work. For an internet-facing deployment, put it behind HTTPS and an authenticated reverse proxy with request/time/rate limits, set `COOKIE_SECURE=true`, set `ALLOWED_ORIGIN` to your public HTTPS origin (e.g. `https://leadflow.example.com`), and restrict outbound networking at the infrastructure layer. Do not distribute the live access token to anonymous demo visitors. Proxy clients share the proxy IP quota unless you add a trusted-proxy design; arbitrary forwarded headers are deliberately ignored.
 
 This remains a small single-instance app, not a multi-tenant SaaS deployment.
 

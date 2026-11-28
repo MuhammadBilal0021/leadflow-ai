@@ -73,6 +73,21 @@ class APITests(unittest.TestCase):
     def test_cross_origin_mutation_rejected(self):
         response = self.client.post("/api/run", json=self.input, headers={"Origin": "https://attacker.example"})
         self.assertEqual(response.status_code, 403)
+        with patch.dict(os.environ, {"ALLOWED_ORIGIN": "https://leadflow.example.com"}):
+            ok = self.client.post("/api/run", json=self.input, headers={"Origin": "https://leadflow.example.com"})
+            self.assertEqual(ok.status_code, 200)
+            blocked = self.client.post("/api/run", json=self.input, headers={"Origin": "https://attacker.example"})
+            self.assertEqual(blocked.status_code, 403)
+
+    def test_invalid_daily_limit_env_and_thread_failure_release_slot(self):
+        with patch.dict(os.environ, {"MAX_LIVE_RUNS_PER_DAY": "not-a-number"}):
+            ok = self.client.post("/api/run", json=self.input)
+            self.assertEqual(ok.status_code, 200)
+        with patch("app.threading.Thread.start", side_effect=RuntimeError("no threads")):
+            with self.assertRaises(RuntimeError):
+                self.client.post("/api/run", json=self.input)
+        self.assertTrue(self.app.state.slots.acquire(blocking=False))
+        self.app.state.slots.release()
 
     def test_sample_save_export_and_owner_isolation(self):
         data = self.run_sample()
@@ -106,6 +121,18 @@ class APITests(unittest.TestCase):
         for _ in range(10):
             store.admit(owner, "a-test-ip", False, 50)
         self.assertEqual(self.client.post("/api/run", json=self.input).status_code, 429)
+
+    def test_session_rate_limit_and_empty_session_eviction(self):
+        store = self.app.state.store
+        for _ in range(20):
+            store.new_session("same-ip")
+        with self.assertRaises(Exception):
+            store.new_session("same-ip")
+        with store.connect() as db:
+            now = time.time() + 86400
+            db.executemany("INSERT INTO sessions VALUES (?,?)",
+                           [(f"unused-{i}", now) for i in range(2005)])
+        self.assertTrue(store.new_session("fresh-ip"))
 
     def test_slow_run_does_not_block_other_requests(self):
         started, release = threading.Event(), threading.Event()

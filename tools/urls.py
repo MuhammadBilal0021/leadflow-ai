@@ -3,7 +3,20 @@ import ipaddress
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-PROFILE_HOSTS = {"crunchbase.com": "/organization/", "linkedin.com": "/company/"}
+PROFILE_HOSTS = {
+    "crunchbase.com": ("/organization/",),
+    "linkedin.com": ("/company/",),
+    "builtin.com": ("/company/",),
+    "wellfound.com": ("/company/", "/companies/"),
+    "angel.co": ("/company/",),
+    "ycombinator.com": ("/companies/",),
+    "tracxn.com": ("/d/companies/",),
+    "pitchbook.com": ("/profiles/company/",),
+    "dealroom.co": ("/companies/",),
+    "clutch.co": ("/profile/",),
+    "glassdoor.com": ("/Overview/",),
+    "producthunt.com": ("/products/",),
+}
 
 
 def public_ip(value):
@@ -39,18 +52,37 @@ def clean_url(value: str) -> str:
     return urlunsplit((parsed.scheme, authority, parsed.path or "/", parsed.query, ""))
 
 
+def _profile_slug_parts(path: str, prefix: str) -> list[str]:
+    if not path.startswith(prefix):
+        return []
+    rest = [part for part in path[len(prefix):].split("/") if part]
+    if not rest:
+        return []
+    prefix_parts = [part for part in prefix.split("/") if part]
+    return prefix_parts + [rest[0]]
+
+
 def profile_kind(url: str) -> str | None:
     parsed = urlsplit(clean_url(url))
     host = parsed.hostname.removeprefix("www.")
-    for domain, prefix in PROFILE_HOSTS.items():
+    for domain, prefixes in PROFILE_HOSTS.items():
         if host == domain or host.endswith("." + domain):
-            return domain if parsed.path.startswith(prefix) else "directory"
+            for prefix in prefixes:
+                if _profile_slug_parts(parsed.path, prefix):
+                    return domain
+            return "directory"
     return None
 
 
 def company_key(url: str) -> str:
     parsed = urlsplit(clean_url(url))
     host = parsed.hostname.removeprefix("www.")
-    if profile_kind(url):
+    kind = profile_kind(url)
+    if kind:
+        prefixes = PROFILE_HOSTS.get(kind, ())
+        for prefix in prefixes:
+            slug_parts = _profile_slug_parts(parsed.path, prefix)
+            if slug_parts:
+                return host + "/" + "/".join(part.lower() for part in slug_parts)
         return host + "/" + "/".join(parsed.path.strip("/").lower().split("/")[:2])
     return host

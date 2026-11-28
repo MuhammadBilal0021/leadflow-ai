@@ -1,6 +1,6 @@
 """Draft-only outreach for source-supported qualified leads."""
 from pydantic import BaseModel, ConfigDict, Field
-from agent.runtime import check_run, RunStopped
+from agent.runtime import check_run, RunStopped, run_bounded
 from tools.llm import complete_json
 
 
@@ -33,4 +33,4 @@ def write_email(company, icp_description, sender_context):
 
 
 def write_all_emails(leads, icp_description, sender_context):
-    return [write_email(lead, icp_description, sender_context) for lead in leads]
+    return run_bounded(leads, lambda lead: write_email(lead, icp_description, sender_context), max_workers=4)

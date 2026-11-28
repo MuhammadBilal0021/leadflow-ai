@@ -21,8 +21,9 @@ def case_assessment(case, requirements):
     citation = {"source_id": "s0", "quote": case["text"]}
     return Assessment.model_validate({"score": case["score"],
         "reason": "Fictional sample: qualification follows the supplied evidence and requirements.",
-        "criteria": [{"id": requirement["id"], "verdict": case["verdicts"][i] if i < 2 else "unknown",
-                      "citations": [citation] if i < 2 and case["verdicts"][i] != "unknown" else []}
+        "criteria": [{"id": requirement["id"],
+                      "verdict": case["verdicts"][i] if i < len(case["verdicts"]) else "unknown",
+                      "citations": [citation] if i < len(case["verdicts"]) and case["verdicts"][i] != "unknown" else []}
                      for i, requirement in enumerate(requirements)],
         "facts": [{"field": key, "value": value, "citation": citation} for key, value in case.get("facts", {}).items()]})
 

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { safeUrl, LeadFlowApp } = require('../static/js/app.js');
+const { safeUrl, scoreBadgeClass, formatApiError, LeadFlowApp } = require('../static/js/app.js');
 
 class Node {
     constructor(tag) { this.tag = tag; this.children = []; this.textContent = ''; }
@@ -34,4 +34,17 @@ test('untrusted company, quote, reason and email remain text without HTML sinks'
     assert(!nodes.some(node => node.href?.startsWith('javascript:')));
     assert(nodes.some(node => node.textContent === '?'));
     assert(!nodes.some(node => node.tag === 'img'));
+});
+
+test('scoreBadgeClass and formatApiError handle statuses and validation arrays', () => {
+    assert.equal(scoreBadgeClass({ qualification_status: 'qualified', score: 90 }), 'score-badge--excellent');
+    assert.equal(scoreBadgeClass({ qualification_status: 'qualified', score: 65 }), 'score-badge--good');
+    assert.equal(scoreBadgeClass({ qualification_status: 'needs_review', score: 85 }), 'score-badge--partial');
+    assert.equal(scoreBadgeClass({ qualification_status: 'qualified', score: 999 }), 'score-badge--partial');
+    assert.equal(scoreBadgeClass({ qualification_status: 'not_qualified', score: 20 }), 'score-badge--poor');
+    assert.equal(formatApiError({ detail: 'Rate limit' }), 'Rate limit');
+    assert.equal(
+        formatApiError({ detail: [{ loc: ['body', 'qualification_criteria'], msg: 'List should have at most 8 items' }] }),
+        'qualification_criteria: List should have at most 8 items'
+    );
 });

@@ -10,6 +10,8 @@
       "expected": "qualified",
       "verdicts": [
         "match",
+        "match",
+        "match",
         "match"
       ],
       "score": 90,
@@ -26,6 +28,8 @@
       "text": "PeopleHarbor is a US-based HR tech SaaS company with 120 employees and Series B funding.",
       "expected": "qualified",
       "verdicts": [
+        "match",
+        "match",
         "match",
         "match"
       ],
@@ -44,6 +48,8 @@
       "expected": "needs_review",
       "verdicts": [
         "match",
+        "match",
+        "unknown",
         "unknown"
       ],
       "score": 80,
@@ -59,7 +65,9 @@
       "expected": "not_qualified",
       "verdicts": [
         "match",
-        "mismatch"
+        "mismatch",
+        "match",
+        "match"
       ],
       "score": 75,
       "facts": {
@@ -76,6 +84,8 @@
       "expected": "not_qualified",
       "verdicts": [
         "mismatch",
+        "match",
+        "match",
         "match"
       ],
       "score": 65,
@@ -92,6 +102,8 @@
       "text": "OrbitTalent is a US-based HR tech SaaS company with 85 employees. Funding is not disclosed.",
       "expected": "needs_review",
       "verdicts": [
+        "match",
+        "match",
         "match",
         "unknown"
       ],

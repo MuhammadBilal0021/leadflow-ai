@@ -47,17 +47,39 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(result["errors"])
 
     def test_profiles_distinct_and_not_guessed_websites(self):
-        raw = [{"url": "https://crunchbase.com/organization/" + name,
-                "title": name, "content": "A company"} for name in ["alpha", "beta"]]
+        raw = [
+            {"url": "https://crunchbase.com/organization/alpha", "title": "Alpha", "content": "A company"},
+            {"url": "https://crunchbase.com/organization/beta", "title": "Beta", "content": "A company"},
+            {"url": "https://builtin.com/company/gamma", "title": "Gamma", "content": "A company"},
+            {"url": "https://builtin.com/company/delta", "title": "Delta", "content": "A company"},
+            {"url": "https://www.crunchbase.com/organization/", "title": "Index", "content": "Directory"},
+            {"url": "https://techcrunch.com/2026/01/01/cedarhire-raises-20m", "title": "CedarHire raises $20M Series A", "content": "News"},
+            {"url": "https://example.com/blog/hr-startups", "title": "10 HR Tech Startups To Watch In 2026", "content": "Listicle"},
+        ]
         client = MagicMock()
         client.search.return_value = {"results": raw}
         with patch.dict("os.environ", {"TAVILY_API_KEY": "placeholder"}), \
              patch("tools.search.TavilyClient", return_value=client):
             result = search_companies("HR", "US-based", [], 10)
-        self.assertEqual(len(result["results"]), 2)
+        self.assertEqual(len(result["results"]), 4)
         lead = extract_company_info(result["results"][0])
         self.assertEqual(lead["website"], "")
         self.assertIn("/organization/", lead["profile_url"])
+        bare = extract_company_info({"url": "https://www.crunchbase.com/organization/", "title": "Crunchbase Org", "content": "x"})
+        self.assertEqual(bare["company_name"], "Crunchbase Org")
+
+    def test_bounded_runner_preserves_context_and_order(self):
+        from agent.runtime import RunContext, current_run, count_usage, run_bounded
+        context = RunContext()
+        token = current_run.set(context)
+        try:
+            def work(n):
+                count_usage(llm_requests=1)
+                return n * 2
+            self.assertEqual(run_bounded([1, 2, 3, 4], work, max_workers=4), [2, 4, 6, 8])
+            self.assertEqual(context.metrics_snapshot()["llm_requests"], 4)
+        finally:
+            current_run.reset(token)
 
     def test_demo_never_calls_providers(self):
         with patch("tools.llm.Groq", side_effect=AssertionError("network")), \
@@ -73,3 +95,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(row["passed"] for row in report["cases"]))
         self.assertEqual(report["evaluation"], "offline_policy_regression")
         self.assertIn("not model accuracy", report["limitations"])
+
+    def test_long_icp_is_condensed_in_search_queries(self):
+        from tools.search import build_search_queries
+        long_icp = "US-based B2B SaaS startups with 50-200 employees and Series A funding " + ("extra detail " * 80)
+        queries = build_search_queries("HR tech SaaS", long_icp)
+        self.assertEqual(len(queries), 4)
+        for query in queries:
+            self.assertLess(len(query), 260)
+            self.assertIn("US-based B2B SaaS", query)

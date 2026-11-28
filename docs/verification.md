@@ -16,7 +16,7 @@ Date: 27 October 2026. Local verification on Windows, Python 3.13.7 and Node 24.
 | Live provider quality | Not measured; no paid provider requests were made during implementation |
 | CI execution on GitHub | Workflow added; remote workflow has not been run in this workspace |
 
-An initial environment scan found advisories in langgraph-sdk, urllib3 and the environment's pip. The final environment uses LangGraph 1.2.18, langgraph-sdk 0.4.10, urllib3 2.8.0, and pip 26.2.2. Findings were resolved by upgrading and rerunning tests and scans.
+An initial environment scan found advisories in langgraph-sdk, urllib3 and the environment's pip. The final environment uses LangGraph 1.2.18, langgraph-sdk 0.4.10, urllib3 2.8.0, soupsieve 4.1.3 (upgraded from 3.0.4 after CVE-2026-126190), and pip 26.2.2. Findings were resolved by upgrading and rerunning tests and scans.
 
 The scan commands used pip-audit 2.10.1 and the public PyPI advisory service. An advisory-free scan is a point-in-time result, not proof of complete security.
 

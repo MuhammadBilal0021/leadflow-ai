@@ -23,6 +23,22 @@ function link(label, value) {
     node.rel = 'noopener noreferrer';
     return node;
 }
+function scoreBadgeClass(lead) {
+    if (lead.qualification_status === 'not_qualified') return 'score-badge--poor';
+    if (!Number.isInteger(lead.score) || lead.score < 0 || lead.score > 100 || lead.qualification_status === 'needs_review') {
+        return 'score-badge--partial';
+    }
+    return lead.score >= 80 ? 'score-badge--excellent' : 'score-badge--good';
+}
+function formatApiError(error) {
+    if (typeof error?.detail === 'string') return error.detail;
+    if (Array.isArray(error?.detail) && error.detail.length) {
+        const first = error.detail[0];
+        const field = Array.isArray(first.loc) ? first.loc.filter(part => part !== 'body').join('.') : '';
+        return (field ? field + ': ' : '') + (first.msg || 'Invalid input.');
+    }
+    return 'Invalid input. Check the field limits.';
+}
 
 class LeadFlowApp {
     constructor() {
@@ -59,11 +75,14 @@ class LeadFlowApp {
             if (!response.ok) throw new Error('Could not create a session. Try again later.');
             const session = await response.json();
             document.getElementById('live-option').disabled = !session.live_available;
+            this.btnLaunch.disabled = false;
+            document.getElementById('try-sample').disabled = false;
             this.notice.textContent = session.demo_notice + (session.live_available ? '' : ' Live mode is not configured.');
             await this.loadHistory();
         } catch (error) {
             this.notice.textContent = error.message;
             this.btnLaunch.disabled = true;
+            document.getElementById('try-sample').disabled = true;
         }
     }
 
@@ -107,8 +126,8 @@ class LeadFlowApp {
                 method: 'POST', headers, body: JSON.stringify(data), signal: this.controller.signal,
             });
             if (!response.ok) {
-                const error = await response.json();
-                throw new Error(typeof error.detail === 'string' ? error.detail : 'Invalid input. Check the field limits.');
+                const error = await response.json().catch(() => ({}));
+                throw new Error(formatApiError(error));
             }
             if (!response.body) throw new Error('Streaming is unavailable in this browser.');
             reader = response.body.getReader();
@@ -142,6 +161,7 @@ class LeadFlowApp {
         } else if (event.type === 'result') {
             this.receivedResult = true;
             if (event.data.status !== 'failed') this.completeAllStages();
+            else this.clearActiveStages();
             this.showResults(event.data);
             this.loadHistory();
         } else if (event.type === 'error') {
@@ -176,6 +196,10 @@ class LeadFlowApp {
             node.classList.add('completed');
         });
         document.querySelectorAll('.pipeline-connector').forEach(node => node.classList.add('filled'));
+    }
+
+    clearActiveStages() {
+        document.querySelectorAll('.pipeline-step').forEach(node => node.classList.remove('active'));
     }
 
     appendLog(message, cls = '') {
@@ -213,10 +237,17 @@ class LeadFlowApp {
             'Source-supported means a quote was found in the retrieved text. It does not independently verify a claim. Drafts are never sent automatically.'));
         const metrics = data.metrics || {};
         const cost = metrics.estimated_cost_usd == null ? 'unavailable (configure provider rates)' : '$' + metrics.estimated_cost_usd.toFixed(6);
+        const perLead = metrics.estimated_cost_per_qualified_lead_usd == null
+            ? '' : ' | Cost/qualified: $' + metrics.estimated_cost_per_qualified_lead_usd.toFixed(6);
+        const stages = Object.entries(metrics.stage_seconds || {})
+            .map(([name, secs]) => name + ': ' + secs + 's').join(', ');
         this.metrics.replaceChildren(
-            element('p', '', 'Status: ' + data.status + ' | Duration: ' + (metrics.elapsed_seconds ?? '?') + ' s | Estimated cost: ' + cost),
+            element('p', '', 'Status: ' + data.status + ' | Duration: ' + (metrics.elapsed_seconds ?? '?') + ' s | Estimated cost: ' + cost + perLead),
             element('p', '', 'Model calls: ' + (metrics.llm_requests ?? 0) + ' | Search calls: ' + (metrics.search_requests ?? 0) +
+                ' | Search credits: ' + (metrics.search_credits ?? 0) +
                 ' | Tokens in/out: ' + (metrics.input_tokens ?? 0) + '/' + (metrics.output_tokens ?? 0)),
+            ...(stages ? [element('p', '', 'Stages: ' + stages)] : []),
+            ...(metrics.cost_note ? [element('p', 'form-hint', metrics.cost_note)] : []),
         );
         const actions = element('div', 'run-actions');
         const download = element('a', 'btn-reset', 'Export CSV');
@@ -239,7 +270,7 @@ class LeadFlowApp {
         if (lead.profile_url) info.appendChild(link('Company profile (website not resolved)', lead.profile_url));
         info.append(element('p', 'lead-info__reason', lead.score_reason),
             element('p', 'lead-info__reason', 'Scoring: ' + lead.scoring_status + ' | Draft: ' + lead.email_status));
-        main.append(element('div', 'score-badge score-badge--partial', score), info);
+        main.append(element('div', 'score-badge ' + scoreBadgeClass(lead), score), info);
         card.appendChild(main);
         const evidence = element('details', 'evidence-panel');
         evidence.appendChild(element('summary', '', 'Requirements and source evidence'));
@@ -333,4 +364,4 @@ class LeadFlowApp {
     }
 }
 if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', () => new LeadFlowApp());
-if (typeof module !== 'undefined') module.exports = { safeUrl, LeadFlowApp };
+if (typeof module !== 'undefined') module.exports = { safeUrl, scoreBadgeClass, formatApiError, LeadFlowApp };
