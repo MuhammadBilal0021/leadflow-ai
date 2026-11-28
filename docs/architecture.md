@@ -7,10 +7,15 @@ flowchart TD
     Limits --> Sample[Fictional offline workflow]
     Limits --> Graph[LangGraph fixed workflow]
     Graph --> Search[Tavily or Gemini Search Grounding]
-    Search --> Enrich[IP-pinned public HTML enrichment]
-    Enrich --> Score[Gemini assessment]
+    Search --> Filter[Drop non-companies, merge duplicates]
+    Filter --> Profiles[Tavily page reads: profile pages]
+    Profiles --> Enrich[IP-pinned website reader, websites found in profile text]
+    Enrich --> Blocked[Tavily page reads: websites that blocked the reader]
+    Blocked --> Facts[Tavily fact search: only companies missing a needed fact]
+    Facts --> Score[Gemini assessment, two models side by side]
     Score --> Gate[Schema and exact-quote validation]
-    Gate --> Draft[Qualified leads only: draft with actual sender offer]
+    Gate --> Rules[Code decides headcount and funding-stage requirements]
+    Rules --> Draft[Qualified leads only: draft with actual sender offer]
     Sample --> Report[Run report and measured usage]
     Draft --> Report
     Report --> DB[(SQLite: session-owned history)]
@@ -26,7 +31,9 @@ The UI in `frontend/` is a Vite + React + TypeScript + Tailwind app. `npm run bu
 
 ## Boundaries and state
 
-`AgentState.leads` is replaced by each sequential stage. There is no merging reducer to reintroduce duplicates or undo score sorting. Search identifies direct websites by normalized hostname and directory profiles by profile path. It keeps source snapshots rather than treating a directory profile as a company homepage.
+`AgentState.leads` is replaced by each sequential stage. There is no merging reducer to reintroduce duplicates or undo score sorting. Search identifies direct websites by normalized hostname and directory profiles by profile path. It keeps source snapshots rather than treating a directory profile as a company homepage. A profile-only company's website is taken from its collected text only when the domain matches the company name, and is then read with the same IP-pinned reader.
+
+Company facts are gathered cheapest first (`tools/evidence.py`): Tavily page reads of profile pages, the app's own website reader, Tavily page reads of websites that blocked it, and finally a 1-credit Tavily search only for companies that still lack a headquarters, headcount or funding fact the requirements need and that no source already rules out. Fact-search results are kept only when they name the company.
 
 A worker sets a ContextVar containing its own cancellation event, bounded-event emitter, deadline and usage counters. Provider tools check this context before scheduling more work. Stage wrappers emit explicit events and timings. No code captures global stdout.
 
@@ -34,7 +41,11 @@ The ASGI event stream waits on an asyncio queue, so an idle stream does not bloc
 
 ## Evidence contract
 
-The scorer receives source snapshots and requirement IDs. A strict Pydantic schema bounds the score and requires one assessment per requested ID. Application code rejects missing/duplicate IDs, invalid source references and invented quotes. Unsupported verdicts become unknown. Qualification is decided in application code. Facts need a literal value in their validated citation.
+The scorer receives source snapshots and requirement IDs. A strict Pydantic schema bounds the score and requires one assessment per requested ID. Application code rejects missing/duplicate IDs, invalid source references and invented quotes. Unsupported verdicts become unknown. Qualification is decided in application code. Facts need a literal value in their validated citation. Short verified quotes are widened to their sentence or section for review.
+
+`tools/rules.py` then decides headcount and funding-stage requirements deterministically from the verified quotes and facts, recording a `rule_note`; a size or funding match that the quote cannot confirm becomes unknown, and customer descriptions ("we serve Series B-D companies") are ignored. Other requirements (industry, location, qualitative criteria) remain model judgments over verified quotes.
+
+Model calls are paced per model. With `GEMINI_SPREAD_LOAD` the primary and fallback models share the work; a model that reports exhausted quota is skipped for a cooldown. Near the run deadline no new model call starts: unscored companies are marked `time_limit` and the report is saved as partial.
 
 This validates structural provenance. It cannot prove that a quote entails the verdict, that the publisher is truthful, or that the profile belongs to the intended entity. The UI exposes this distinction.
 
