@@ -15,7 +15,8 @@ flowchart TD
     Facts --> Score[Gemini assessment, two models side by side]
     Score --> Gate[Schema and exact-quote validation]
     Gate --> Rules[Code decides headcount and funding-stage requirements]
-    Rules --> Draft[Qualified leads only: draft with actual sender offer]
+    Rules --> Signals[Timing signals: AI product free, funding and AI hiring via one search for non-rejected leads]
+    Signals --> Draft[Qualified leads only: draft with actual sender offer and quoted signals]
     Sample --> Report[Run report and measured usage]
     Draft --> Report
     Report --> DB[(SQLite: session-owned history)]
@@ -58,3 +59,7 @@ History is bounded by age and count. Cleanup runs during session creation and re
 ## Scaling path
 
 The present deployment uses one server process and two worker threads. Before multiple processes or hosts, move jobs, cancellation, concurrency limits, sessions and quotas to shared infrastructure; add authenticated user identities and owner-scoped queues. Keep the same evidence contract and regression tests.
+
+## Timing signals
+
+`tools/signals.py` adds reasons a company might buy now, each an exact quote with its URL. "Builds with AI" is read from pages already collected. For qualified and needs-review companies only, one Tavily search (company name as an exact phrase, past year) is scanned by code for a recent funding round (the company must be the subject, the page must mention the industry or the company's website, and negated, lifetime-total and dated-old statements are skipped) and for AI/ML hiring on job pages or hiring posts. Signals are never model-generated; drafts may cite them verbatim.

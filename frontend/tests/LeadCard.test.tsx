@@ -71,6 +71,23 @@ describe('LeadCard', () => {
     expect(screen.getByText('Checked by rule:')).toBeInTheDocument();
   });
 
+  it('shows timing signals as badges and as quoted evidence with safe links', async () => {
+    const signalled = lead({
+      signals: [
+        { type: 'recent_funding', quote: 'Acme raised a $12M Series A in March 2026.', url: 'https://news.example/acme' },
+        { type: 'hiring_ai', quote: payload, url: 'javascript:alert(1)' },
+      ],
+    });
+    const { container } = render(<LeadCard lead={signalled} />);
+    expect(screen.getAllByText('Raised recently').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Hiring AI/ML').length).toBeGreaterThan(0);
+    await userEvent.setup().click(screen.getByRole('button', { name: /evidence/i }));
+    expect(screen.getByText('“Acme raised a $12M Series A in March 2026.”')).toBeInTheDocument();
+    expect(screen.getByText(`“${payload}”`)).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
+    for (const anchor of container.querySelectorAll('a')) expect(anchor.getAttribute('href')).toMatch(/^https?:\/\//);
+  });
+
   it('explains companies that were not scored before the time limit', () => {
     render(<LeadCard lead={lead({ scoring_status: 'time_limit', score: null, qualification_status: 'needs_review', criteria: [], email_draft: '', email_status: 'skipped' })} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Not scored before the time limit');

@@ -9,6 +9,7 @@ from tools.scraper import enrich_all_leads
 from tools.evidence import add_evidence_to_leads, needed_facts, read_blocked_websites, read_profile_pages
 from tools.scorer import criterion_inputs, score_all_leads
 from tools.email_writer import write_all_emails
+from tools.signals import add_signals_to_leads
 
 
 def stage(name):
@@ -75,7 +76,9 @@ def score_node(state):
 
 @stage("email")
 def email_node(state):
-    leads = write_all_emails(state.get("leads", []), state["icp_description"], state["sender_context"])
+    # Timing signals first, so drafts can mention a recent round, AI hiring or an AI product.
+    leads = add_signals_to_leads(state.get("leads", []), state.get("target_industry", ""))
+    leads = write_all_emails(leads, state["icp_description"], state["sender_context"])
     failures = sum(l.get("scoring_status") == "failed" or l.get("email_status") == "failed" for l in leads)
     errors = list(state.get("errors", []))
     if failures:

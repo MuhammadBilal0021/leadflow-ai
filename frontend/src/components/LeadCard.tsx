@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { Criterion, FactField, Lead, Verdict } from '../types';
+import type { Criterion, FactField, Lead, SignalType, Verdict } from '../types';
 import {
   QUALIFICATION,
   VERDICT_LABEL,
@@ -16,6 +16,12 @@ import {
 import { hostname } from '../lib/safeUrl';
 import { CheckIcon, ChevronIcon, CopyIcon, MailIcon, QuestionIcon, XIcon } from './icons';
 import { Badge, Callout, SafeLink, buttonClass, cx } from './ui';
+
+const SIGNAL_LABEL: Record<SignalType, string> = {
+  recent_funding: 'Raised recently',
+  hiring_ai: 'Hiring AI/ML',
+  ai_product: 'Builds with AI',
+};
 
 const SCORE_STYLE: Record<ScoreTone, string> = {
   excellent: 'border-ok/40 bg-ok/10 text-ok',
@@ -101,6 +107,27 @@ function Evidence({ lead }: { lead: Lead }) {
               );
             })}
           </ul>
+        </section>
+      )}
+
+      {(lead.signals ?? []).length > 0 && (
+        <section>
+          <h4 className="text-xs font-semibold tracking-wide text-ink-3 uppercase">Timing signals</h4>
+          <ul className="mt-2 space-y-3">
+            {(lead.signals ?? []).map((signal, index) => (
+              <li key={index} className="rounded-lg border border-line bg-panel p-3">
+                <p className="text-sm font-medium text-info">{SIGNAL_LABEL[signal.type] ?? signal.type}</p>
+                <blockquote className="mt-1.5 border-l-2 border-info/60 pl-3 text-sm leading-relaxed break-words text-ink-2">
+                  “{signal.quote}”
+                </blockquote>
+                <p className="mt-1 pl-3 text-xs text-ink-3">
+                  <SafeLink href={signal.url}>{hostname(signal.url) || 'Source'}</SafeLink>
+                  {formatDate(signal.published ?? undefined) && <> · published {formatDate(signal.published ?? undefined)}</>}
+                </p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-ink-3">Found by matching the quote text. Check the source and date before mentioning it.</p>
         </section>
       )}
 
@@ -206,6 +233,9 @@ export function LeadCard({ lead, onCopyError }: { lead: Lead; onCopyError?: () =
               {lead.company_name || 'Unknown company'}
             </h3>
             <Badge tone={STATUS_TONE[status]}>{QUALIFICATION[status].label}</Badge>
+            {(lead.signals ?? []).map((signal, index) => (
+              <Badge key={index} tone="info">{SIGNAL_LABEL[signal.type] ?? signal.type}</Badge>
+            ))}
           </div>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm">
             {lead.website && <SafeLink href={lead.website}>{hostname(lead.website) || 'Website'}</SafeLink>}
