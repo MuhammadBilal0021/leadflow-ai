@@ -9,6 +9,7 @@ from google.genai.errors import ClientError
 # Graph tests must never reach the paid per-company evidence search, even when .env has a Tavily key.
 os.environ["EVIDENCE_SEARCH"] = "false"
 os.environ["TAVILY_PAGE_READS"] = "false"
+os.environ["SIGNALS_SEARCH"] = "false"
 import tools.llm as llm
 from agent.runtime import RunContext, current_run
 from tools.scorer import split_icp_clauses, criterion_inputs, score_lead

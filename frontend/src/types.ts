@@ -30,6 +30,17 @@ export interface Criterion {
   rule_note?: string;
 }
 
+export type SignalType = 'recent_funding' | 'hiring_ai' | 'ai_product';
+
+/** A reason the company might buy now, found by code with an exact quote. */
+export interface Signal {
+  type: SignalType;
+  quote: string;
+  url: string;
+  published?: string | null;
+  source_kind?: string;
+}
+
 export interface Fact {
   status: 'source_supported' | 'unknown';
   value: string | null;
@@ -50,6 +61,8 @@ export interface Lead {
   email_status?: string;
   email_draft?: string;
   enrichment_status?: string;
+  signals?: Signal[];
+  signals_status?: string;
   criteria?: Criterion[];
   facts?: Partial<Record<FactField, Fact>>;
 }

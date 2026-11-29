@@ -54,6 +54,7 @@ Check your limits in Google AI Studio (Usage → Rate limits). On the free tier,
 | `GEMINI_RPM` | `12` | Requests per minute per model, a little below the plan limit |
 | `TAVILY_PAGE_READS` | `true` (default) | Reads profile pages and blocked websites through Tavily (~0.2 credits per page) |
 | `EVIDENCE_SEARCH` | `true` (default) | One extra search (1 credit) per company still missing a needed fact |
+| `SIGNALS_SEARCH` | `true` (default) | One search (1 credit) per qualified or needs-review company for recent funding or AI hiring |
 
 If a model reports that its quota is exhausted, the app stops sending it requests for 15 minutes (an hour for daily quotas) and uses the other. Google Search grounding (`SEARCH_PROVIDER=gemini`) needs billing for Gemini 3 and newer models, so keep Tavily on the free tier. Tavily's free plan has 1,000 credits per month.
 
@@ -68,9 +69,15 @@ The browser submits industry, the ideal customer profile (ICP), up to eight extr
    - Websites that block the app's reader are read through Tavily.
    - One Tavily search (1 credit) runs only for companies still missing a headquarters, headcount or funding fact your requirements ask about, and is skipped for companies a source already rules out. Search results are kept only if they name the company.
 3. **Assess.** Gemini assesses every requirement with quotes (see below).
-4. **Draft.** Qualified companies get a draft that uses your actual offer.
+4. **Timing signals.** Reasons a company might buy now, each shown as a badge with its quote and link:
+   - **Builds with AI:** its own website or profile page mentions AI, LLMs or machine learning (free).
+   - **Raised recently:** a page from the past year says the company raised a round. One search (1 credit) runs only for qualified and needs-review companies. The company must be the one raising, the page must mention your industry or the company's website (so namesakes are ignored), and lifetime totals ("has raised $17M"), "has not raised" statements and dated rounds over a year old are skipped.
+   - **Hiring AI/ML:** a job page or hiring post from the same search names the company and an AI, ML or LLM role.
 
-A typical 20-company search takes about 75 seconds and uses about 20 Gemini requests and 17-22 Tavily credits.
+   Signals are found by code, not the model, so they are never invented, but they can be missed or out of date: check the quote and date before mentioning one.
+5. **Draft.** Qualified companies get a draft that uses your actual offer and may open with a signal, stated as quoted.
+
+A typical 20-company search takes 75-105 seconds and uses about 20 Gemini requests and 20-30 Tavily credits.
 
 ## How qualification works
 
@@ -136,7 +143,7 @@ Blank rates mean **unavailable**, not zero. Estimates are not invoices: failed r
 
 Use `.venv/bin/python` instead on macOS/Linux.
 
-The unit tests never call paid providers: workflow tests switch off `EVIDENCE_SEARCH` and `TAVILY_PAGE_READS`, and provider clients are mocked, even when `.env` contains real keys.
+The unit tests never call paid providers: workflow tests switch off `EVIDENCE_SEARCH`, `TAVILY_PAGE_READS` and `SIGNALS_SEARCH`, and provider clients are mocked, even when `.env` contains real keys.
 
 The default evaluation uses six manually labelled fictional cases and supplied model assessments to check the qualification rules. Its accuracy, precision and recall describe **policy regression**, not live model performance. To evaluate your configured model against the same fixed evidence, explicitly opt into a paid model evaluation:
 
@@ -173,6 +180,6 @@ A useful portfolio description:
 
 > Built an evidence-backed lead research workflow using FastAPI and LangGraph, with streamed progress, exact-quote validation, conservative qualification, isolated execution, session-owned reports, CSV export, and automated security regressions.
 
-Describe measured live results separately from fictional walkthroughs. Strong next steps are a labelled real-world evaluation set with replayed provider responses (so changes can be measured without API costs), a second check of matches on qualitative requirements, must-have versus nice-to-have requirements, recent-funding and hiring signals, caching of company facts across runs, and durable job workers before horizontal scaling.
+Describe measured live results separately from fictional walkthroughs. Strong next steps are a labelled real-world evaluation set with replayed provider responses (so changes can be measured without API costs), a second check of matches on qualitative requirements, must-have versus nice-to-have requirements, decision-maker contacts, caching of company facts across runs, and durable job workers before horizontal scaling.
 
 MIT licensed; see [LICENSE](LICENSE).
